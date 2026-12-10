@@ -92,7 +92,7 @@ A primeira versão com atualização automática precisa ser instalada à mão; 
 ## Identidade visual
 
 Paleta UpDown (`#1b0688`, `#2100cf`, `#00bff2`, `#c16ffd`, `#01017a`) no painel (`server/public/index.html`) e nos apps (`clients/common.py`, função `brand`).
-Logo (símbolo + "updown") em `server/public/logo.svg` (painel) e `clients/assets/logo.png` (cabeçalho dos apps, 34 px de altura, fundo transparente, texto claro);
+Logo oficial UpDown Internet (versão para fundo escuro) em `server/public/logo.png` (painel) e `clients/assets/logo.png` (cabeçalho dos apps, 38 px de altura);
 símbolo em `server/public/favicon.svg`; ícone dos apps em `clients/assets/icon.png` / `icon.ico`.
 Para usar os arquivos oficiais da marca, substitua esses arquivos mantendo os nomes (os .png/.ico entram no .exe no próximo build).
 
