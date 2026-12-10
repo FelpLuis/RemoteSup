@@ -1,0 +1,89 @@
+# UpDown Suporte (RemoteSup)
+
+Suporte remoto (estilo AnyDesk/TeamViewer) com 3 partes:
+
+| Parte | Pasta | O que faz |
+|---|---|---|
+| **Servidor + Painel web** | `server/` | API, painel do administrador, relay entre agentes e técnicos |
+| **App do usuário** (`UpDownSuporte.exe`) | `clients/agent.py` | Instalado no PC: compartilha tela, recebe mouse/teclado, chat, abre chamados, recebe arquivos. Roda como administrador e inicia sozinho no logon |
+| **App do administrador** (`UpDownSuporteAdmin.exe`) | `clients/admin.py` | Acessa a máquina, responde chamados, envia arquivos, chat |
+
+## 1. Servidor (LXC Debian/Ubuntu no Proxmox, sem SSH)
+
+Tudo pelo **Shell do host** na interface web do Proxmox (Datacenter → seu nó → **Shell**), como root.
+Troque `105` pelo ID do container:
+
+```bash
+apt-get install -y git
+git clone -b claude/exciting-keller-uhkkxb https://github.com/FelpLuis/RemoteSup.git /root/updown-suporte
+# repositório privado: https://SEU_TOKEN@github.com/FelpLuis/RemoteSup.git
+/root/updown-suporte/server/install.sh 105
+```
+
+Rodado no host com o ID do CT, o `install.sh` faz tudo:
+1. copia a pasta `server/` para `/opt/updown-suporte` dentro do CT (liga o CT se estiver parado);
+2. dentro do CT: instala o Node 22, gera `config.json` com **chave de registro e senha do admin aleatórias** (mostradas na tela; anote),
+   cria o certificado HTTPS para `190.111.110.13` e registra o serviço systemd `updown-suporte` (reinicia sozinho, sobe no boot);
+3. no host: **redireciona a porta TCP 48080** que chega na interface de internet para o IP do CT (iptables DNAT),
+   gravado no serviço `updown-forward` para voltar após reiniciar o host. Se o CT já tiver o IP público, pula esta parte.
+
+É a única porta: painel, API e conexões dos apps passam por ela. Para atualizar: `cd /root/updown-suporte && git pull && server/install.sh 105`
+(config, certificado e dados do CT são preservados). Logs: `pct exec 105 -- journalctl -u updown-suporte -f`.
+
+- Outra porta: altere `port` em `/opt/updown-suporte/config.json` no CT e rode o `install.sh 105` de novo.
+- O IP do CT fica gravado no redirecionamento: dê um IP fixo ao CT ou rode o `install.sh` de novo se ele mudar.
+- Sem acesso ao host (só ao console do CT): rode `./install.sh` dentro do CT; aí o redirecionamento da porta 48080 tem que ser feito por quem administra o host/roteador.
+
+Painel: `https://190.111.110.13:48080`. Teste: `npm test`.
+
+## 2. Gerar os .exe
+
+Automático: o workflow **Build Windows apps** (GitHub Actions) gera `UpDownSuporte.exe`, `UpDownSuporteAdmin.exe` e `config.json` como artefato.
+
+## 3. Instalar o agente no PC do usuário (serviço do Windows)
+
+No painel → **Máquinas** → **Baixar config.json dos apps**. Esse arquivo já leva o endereço do servidor, a chave de registro
+e o **certificado** (os apps só confiam nele) — não há mais nada para copiar.
+
+Numa pasta fixa (ex.: `C:\Program Files\UpDownSuporte`) coloque `UpDownSuporte.exe` + esse `config.json`.
+
+Execute `UpDownSuporte.exe` uma vez (pede UAC): ele instala o **serviço do Windows "UpDown Suporte"** (início automático,
+reinicia se cair) e sai. O serviço roda como SYSTEM e mantém o agente aberto na sessão de quem estiver no computador —
+inclusive na **tela de login, bloqueio e janelas do UAC**, que o técnico consegue ver e controlar. Sem ninguém logado
+a máquina continua online.
+
+- Remover: `UpDownSuporte.exe --uninstall`
+- Atualizar: `--uninstall`, troque o exe, execute de novo.
+- Arquivos recebidos: `C:\Users\Public\Downloads\UpDownSuporte`.
+
+A máquina aparece no painel → **Máquinas** → escolha o **usuário vinculado**.
+
+## 4. App do técnico
+
+`UpDownSuporteAdmin.exe` + o mesmo `config.json` na mesma pasta. No primeiro login ele instala o certificado do servidor
+nos certificados confiáveis do usuário do Windows (o Windows pede confirmação uma vez), e o painel passa a abrir no Edge/Chrome sem aviso.
+
+## Manter conectado
+
+- **Login** (painel e app do técnico): marcado = fica logado por 30 dias, mesmo se o servidor reiniciar; desmarcado = 12 h / até fechar a aba. "Sair" invalida o login no servidor.
+- **Sessão remota**: com "Manter conectado" marcado no visualizador, se a máquina reiniciar ou a rede cair a janela espera e reconecta sozinha. Não reconecta se o usuário encerrou o acesso.
+- **Conexões**: ping a cada 30 s mantém o redirecionamento de porta aberto e detecta quedas; agente e app reconectam a cada 3 s.
+
+## Fluxo
+
+- **Painel**: cria usuários e administradores, vincula usuário ↔ máquina, vê dados das máquinas (SO, CPU, RAM, disco, IP, online), atende chamados (responder, status, responsável) e **direciona** uma máquina/chamado para o app de um técnico (abre um aviso "Conectar agora?" no app dele).
+- **App admin**: lista de máquinas (duplo clique conecta), controle remoto com mouse/teclado, chat, envio de arquivo (vai para `Downloads\RemoteSup` do usuário), chamados (assumir, responder, fechar, conectar à máquina).
+- **App usuário**: abas Início / Chat / Chamados. Quando um técnico conecta, aparece uma faixa vermelha e o botão **Encerrar acesso remoto**. Fechar a janela só minimiza.
+
+## Identidade visual
+
+Paleta UpDown (`#1b0688`, `#2100cf`, `#00bff2`, `#c16ffd`, `#01017a`) no painel (`server/public/index.html`) e nos apps (`clients/common.py`, função `brand`).
+Símbolo em `server/public/favicon.svg` (favicon e logo do painel); ícone dos apps em `clients/assets/icon.png` / `icon.ico`.
+Para usar os arquivos oficiais da marca, substitua esses três arquivos mantendo os nomes.
+
+## Limitações conhecidas
+
+- Somente o monitor principal; ~8 fps em JPEG (bom em rede local, pesado em internet lenta).
+- Ctrl+Alt+Del não pode ser enviado (use o menu Iniciar → Bloquear/Sair). Sessões RDP do PC não são atendidas, só a sessão do console.
+- Teclas mortas de acento (teclado ABNT) podem não funcionar no controle remoto; digite pelo chat ou use a área de transferência.
+- Banco em `server/data.json` (arquivo único) — suficiente para algumas centenas de máquinas.

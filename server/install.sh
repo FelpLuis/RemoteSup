@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# Installs the UpDown Suporte server as a systemd service on a Debian/Ubuntu LXC (Proxmox). Run as root, re-run to update.
+#   Inside the container:      ./install.sh
+#   On the Proxmox host Shell: ./install.sh <CTID>   (copies this folder into the CT, installs there, forwards the port)
+set -euo pipefail
+DIR=$(cd "$(dirname "$0")" && pwd)
+cd "$DIR"
+
+if command -v pct >/dev/null; then
+  CT=${1:-}
+  [ -n "$CT" ] || { echo "Uso no host Proxmox: $0 <CTID>"; pct list; exit 1; }
+  pct status "$CT" | grep -q running || pct start "$CT"
+  DEST=/opt/updown-suporte
+  # secrets/data live only in the CT: never copied over it
+  tar -C "$DIR" -cz --exclude=node_modules --exclude=config.json --exclude=tls --exclude='data.json*' . \
+    | pct exec "$CT" -- bash -c "mkdir -p $DEST && tar -xz -C $DEST"
+  pct exec "$CT" -- bash "$DEST/install.sh"
+
+  CFG=$(pct exec "$CT" -- cat "$DEST/config.json")
+  num() { grep -o "\"$1\": *[0-9]*" <<<"$CFG" | grep -o '[0-9]*$' || true; }
+  CTPORT=$(num port); CTPORT=${CTPORT:-48080}
+  PORT=$(num publicPort); PORT=${PORT:-$CTPORT}
+  HOST=$(grep -o '"publicHost": *"[^"]*"' <<<"$CFG" | cut -d'"' -f4 || true)
+  CTIP=$(pct exec "$CT" -- hostname -I | awk '{print $1}')
+  WAN=$(ip route get 1.1.1.1 | grep -o 'dev [^ ]*' | cut -d' ' -f2)
+  if [ "$CTIP" = "$HOST" ]; then
+    echo ">> O container já tem o IP público $HOST: nenhum redirecionamento necessário."
+    exit 0
+  fi
+  # shortcut: CT IP is baked in at install time; re-run this script if the CT gets a new IP (or give it a static one)
+  cat > /usr/local/sbin/updown-forward <<FWD
+#!/bin/sh
+# UpDown Suporte: forwards TCP $PORT arriving on $WAN to CT $CT ($CTIP:$CTPORT). Written by install.sh.
+sysctl -qw net.ipv4.ip_forward=1
+iptables -t nat -C PREROUTING -i $WAN -p tcp --dport $PORT -j DNAT --to-destination $CTIP:$CTPORT 2>/dev/null \\
+  || iptables -t nat -A PREROUTING -i $WAN -p tcp --dport $PORT -j DNAT --to-destination $CTIP:$CTPORT
+iptables -C FORWARD -p tcp -d $CTIP --dport $CTPORT -j ACCEPT 2>/dev/null \\
+  || iptables -I FORWARD -p tcp -d $CTIP --dport $CTPORT -j ACCEPT
+FWD
+  chmod 755 /usr/local/sbin/updown-forward
+  cat > /etc/systemd/system/updown-forward.service <<UNIT
+[Unit]
+Description=UpDown Suporte: redirecionamento da porta $PORT para o CT $CT
+After=network-online.target pve-firewall.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/updown-forward
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  systemctl daemon-reload
+  systemctl enable updown-forward >/dev/null
+  systemctl restart updown-forward
+  echo ">> Porta TCP $PORT ($WAN) -> CT $CT $CTIP:$CTPORT (ativo e persistente no boot)."
+  echo ">> Painel: https://${HOST:-IP-PUBLICO}:$PORT  (Máquinas > Baixar config.json dos apps)"
+  exit 0
+fi
+
+if ! command -v node >/dev/null || [ "$(node -p 'process.versions.node.split(".")[0]')" -lt 18 ]; then
+  apt-get update -q && apt-get install -y -q curl ca-certificates
+  curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
+  apt-get install -y -q nodejs
+fi
+command -v openssl >/dev/null || apt-get install -y -q openssl
+npm ci --omit=dev
+
+if [ ! -f config.json ]; then
+  cp config.example.json config.json
+  # random secrets instead of the example placeholders
+  KEY=$(openssl rand -hex 24); PASS=$(openssl rand -base64 12)
+  sed -i "s/TROQUE-por-uma-chave-longa/$KEY/; s#TROQUE-senha-inicial-do-admin#$PASS#" config.json
+  echo ">> Chave de registro dos agentes (enrollKey): $KEY"
+  echo ">> Login inicial do painel: admin / $PASS"
+fi
+
+HOST=$(node -p "require('./config.json').publicHost || ''")
+PORT=$(node -p "require('./config.json').port || 48080")
+if [ -n "$HOST" ] && [ ! -f tls/cert.pem ]; then
+  # self-signed cert for the public IP; apps trust it through the config.json the panel hands out
+  mkdir -p tls
+  if [[ $HOST =~ ^[0-9.]+$ ]]; then SAN="IP:$HOST"; else SAN="DNS:$HOST"; fi
+  openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=UpDown Suporte" \
+    -addext "subjectAltName=$SAN" -keyout tls/key.pem -out tls/cert.pem 2>/dev/null
+  chmod 600 tls/key.pem
+fi
+[ -f tls/cert.pem ] && cp tls/cert.pem public/server.cer
+
+id updown >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin updown
+chown -R updown "$DIR"
+
+cat > /etc/systemd/system/updown-suporte.service <<UNIT
+[Unit]
+Description=UpDown Suporte (painel, API e relay de acesso remoto)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=updown
+WorkingDirectory=$DIR
+ExecStart=$(command -v node) $DIR/server.js
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable updown-suporte >/dev/null
+systemctl restart updown-suporte
+sleep 2
+systemctl --no-pager --lines=5 status updown-suporte
+echo ">> Pronto. Painel: https://${HOST:-IP}:$PORT  (Máquinas > Baixar config.json dos apps)"
+echo ">> O redirecionamento da porta é feito rodando este script no Shell do host Proxmox: ./install.sh <CTID>"

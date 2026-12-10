@@ -1,0 +1,377 @@
+// RemoteSup server: REST API for the web panel/admin app + WebSocket relay between agents and admin apps.
+const express = require('express');
+const http = require('http');
+const https = require('https');
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+const { WebSocketServer } = require('ws');
+
+// settings: server/config.json (see config.example.json), environment variables override it
+const CFG_FILE = path.join(__dirname, 'config.json');
+const cfg = fs.existsSync(CFG_FILE) ? JSON.parse(fs.readFileSync(CFG_FILE, 'utf8')) : {};
+const PORT = process.env.PORT || cfg.port || 48080;
+const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data.json');
+const ENROLL_KEY = process.env.ENROLL_KEY || cfg.enrollKey || 'troque-esta-chave';
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || cfg.adminPassword;
+// HTTPS turns on by itself when install.sh has created tls/cert.pem + tls/key.pem
+const TLS_CERT = path.join(__dirname, 'tls', 'cert.pem'), TLS_KEY = path.join(__dirname, 'tls', 'key.pem');
+const TLS = fs.existsSync(TLS_CERT) && fs.existsSync(TLS_KEY);
+const DAY = 864e5;
+
+// ---------- persistence ----------
+// shortcut: whole DB in one JSON file rewritten on each change; move to SQLite/Postgres past a few hundred machines.
+let db = { admins: [], users: [], machines: [], tickets: [], chats: {}, sessions: {} };
+if (fs.existsSync(DATA_FILE)) db = { ...db, ...JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')) };
+function save() {
+  fs.writeFileSync(DATA_FILE + '.tmp', JSON.stringify(db, null, 1));
+  fs.renameSync(DATA_FILE + '.tmp', DATA_FILE); // atomic replace so a crash never leaves a half-written DB
+}
+const id = () => crypto.randomBytes(6).toString('hex');
+const now = () => new Date().toISOString();
+
+function hashPass(p, salt = crypto.randomBytes(16).toString('hex')) {
+  return salt + ':' + crypto.scryptSync(p, salt, 32).toString('hex');
+}
+function checkPass(p, stored) {
+  const [salt, h] = stored.split(':');
+  return crypto.timingSafeEqual(Buffer.from(h, 'hex'), crypto.scryptSync(p, salt, 32));
+}
+if (!db.admins.length) {
+  const pass = ADMIN_PASSWORD || 'admin';
+  db.admins.push({ id: id(), username: 'admin', name: 'Administrador', pass: hashPass(pass) });
+  save();
+  console.log(`Admin inicial criado: admin / ${ADMIN_PASSWORD ? '(adminPassword)' : 'admin'} — troque a senha.`);
+}
+
+// ---------- live state ----------
+// admin logins persist in the DB so a restart (e.g. Windows service restart) doesn't log everyone out
+function sessionAdmin(token) {
+  const s = token && db.sessions[token];
+  return s && s.exp > Date.now() && db.admins.some(a => a.id === s.adminId) ? s.adminId : null;
+}
+const agents = new Map(); // machineId -> ws
+const adminSockets = new Set(); // admin app sockets
+const remote = new Map(); // machineId -> admin ws currently controlling it
+
+const send = (ws, msg) => ws && ws.readyState === 1 && ws.send(JSON.stringify(msg));
+const notifyAdmins = (msg = { type: 'refresh' }) => adminSockets.forEach(ws => send(ws, msg));
+const adminName = adminId => db.admins.find(a => a.id === adminId)?.name || 'Suporte';
+
+function publicMachine(m) {
+  const { token, ...rest } = m;
+  return { ...rest, online: agents.has(m.id), user: db.users.find(u => u.id === m.userId) || null, inSession: remote.has(m.id) };
+}
+function pushAgentState(machineId) {
+  const m = db.machines.find(x => x.id === machineId);
+  if (!m) return;
+  send(agents.get(machineId), {
+    type: 'state',
+    user: db.users.find(u => u.id === m.userId) || null,
+    tickets: db.tickets.filter(t => t.machineId === machineId),
+  });
+}
+function addChat(machineId, from, text, side) {
+  const msg = { from, text, side, at: now() };
+  (db.chats[machineId] ||= []).push(msg);
+  db.chats[machineId] = db.chats[machineId].slice(-300);
+  save();
+  send(agents.get(machineId), { type: 'chat', ...msg });
+  notifyAdmins({ type: 'chat', machineId, ...msg });
+}
+function ticketMessage(t, from, text, side) {
+  t.messages.push({ from, text, side, at: now() });
+  t.updatedAt = now();
+  save();
+  pushAgentState(t.machineId);
+  notifyAdmins();
+}
+
+// ---------- REST ----------
+const app = express();
+app.use(express.json({ limit: '1mb' }));
+app.use(express.static(path.join(__dirname, 'public')));
+
+app.post('/api/login', (req, res) => {
+  const a = db.admins.find(x => x.username === req.body.username);
+  if (!a || !checkPass(String(req.body.password || ''), a.pass)) return res.status(401).json({ error: 'Usuário ou senha inválidos' });
+  const token = crypto.randomBytes(24).toString('hex');
+  for (const [t, x] of Object.entries(db.sessions)) if (x.exp < Date.now()) delete db.sessions[t];
+  // "manter conectado": 30 days, otherwise 12 hours
+  db.sessions[token] = { adminId: a.id, exp: Date.now() + (req.body.remember ? 30 * DAY : DAY / 2) };
+  save();
+  res.json({ token, admin: { id: a.id, name: a.name, username: a.username } });
+});
+
+app.use('/api', (req, res, next) => {
+  req.token = (req.headers.authorization || '').replace('Bearer ', '');
+  req.adminId = sessionAdmin(req.token);
+  if (!req.adminId) return res.status(401).json({ error: 'Não autenticado' });
+  next();
+});
+app.get('/api/me', (req, res) => {
+  const { pass, ...a } = db.admins.find(x => x.id === req.adminId);
+  res.json(a);
+});
+app.post('/api/logout', (req, res) => {
+  delete db.sessions[req.token];
+  save();
+  res.json({ ok: true });
+});
+// ready-made config.json for the Windows apps: server address, enroll key and the pinned certificate
+app.get('/api/agent-config', (req, res) => {
+  const host = cfg.publicHost || req.hostname;
+  res.setHeader('Content-Disposition', 'attachment; filename="config.json"');
+  res.json({
+    server: `${TLS ? 'https' : 'http'}://${host}:${cfg.publicPort || PORT}`,
+    enrollKey: ENROLL_KEY,
+    ...(TLS && { cert: fs.readFileSync(TLS_CERT, 'utf8') }),
+  });
+});
+const find = (list, req, res) => {
+  const item = db[list].find(x => x.id === req.params.id);
+  if (!item) res.status(404).json({ error: 'Não encontrado' });
+  return item;
+};
+
+// admins
+app.get('/api/admins', (req, res) => res.json(db.admins.map(({ pass, ...a }) => ({ ...a, online: [...adminSockets].some(w => w.adminId === a.id) }))));
+app.post('/api/admins', (req, res) => {
+  const { username, name, password } = req.body;
+  if (!username || !password) return res.status(400).json({ error: 'Usuário e senha obrigatórios' });
+  if (db.admins.some(a => a.username === username)) return res.status(400).json({ error: 'Usuário já existe' });
+  db.admins.push({ id: id(), username, name: name || username, pass: hashPass(password) });
+  save();
+  res.json({ ok: true });
+});
+app.put('/api/admins/:id', (req, res) => {
+  const a = find('admins', req, res); if (!a) return;
+  if (req.body.name) a.name = req.body.name;
+  if (req.body.password) a.pass = hashPass(req.body.password);
+  save();
+  res.json({ ok: true });
+});
+app.delete('/api/admins/:id', (req, res) => {
+  if (req.params.id === req.adminId) return res.status(400).json({ error: 'Não é possível excluir a si mesmo' });
+  db.admins = db.admins.filter(a => a.id !== req.params.id);
+  for (const [t, x] of Object.entries(db.sessions)) if (x.adminId === req.params.id) delete db.sessions[t];
+  save();
+  res.json({ ok: true });
+});
+
+// end users
+app.get('/api/users', (req, res) => res.json(db.users));
+app.post('/api/users', (req, res) => {
+  if (!req.body.name) return res.status(400).json({ error: 'Nome obrigatório' });
+  const { name, email = '', phone = '', department = '' } = req.body;
+  db.users.push({ id: id(), name, email, phone, department, createdAt: now() });
+  save();
+  res.json({ ok: true });
+});
+app.put('/api/users/:id', (req, res) => {
+  const u = find('users', req, res); if (!u) return;
+  for (const k of ['name', 'email', 'phone', 'department']) if (k in req.body) u[k] = req.body[k];
+  save();
+  db.machines.filter(m => m.userId === u.id).forEach(m => pushAgentState(m.id));
+  res.json({ ok: true });
+});
+app.delete('/api/users/:id', (req, res) => {
+  db.users = db.users.filter(u => u.id !== req.params.id);
+  db.machines.filter(m => m.userId === req.params.id).forEach(m => { m.userId = null; pushAgentState(m.id); });
+  save();
+  res.json({ ok: true });
+});
+
+// machines
+app.get('/api/machines', (req, res) => res.json(db.machines.map(publicMachine)));
+app.put('/api/machines/:id', (req, res) => {
+  const m = find('machines', req, res); if (!m) return;
+  if ('userId' in req.body) {
+    if (req.body.userId && !db.users.some(u => u.id === req.body.userId)) return res.status(400).json({ error: 'Usuário inexistente' });
+    m.userId = req.body.userId || null;
+  }
+  if ('alias' in req.body) m.alias = req.body.alias;
+  save();
+  pushAgentState(m.id);
+  notifyAdmins();
+  res.json({ ok: true });
+});
+app.delete('/api/machines/:id', (req, res) => {
+  db.machines = db.machines.filter(m => m.id !== req.params.id);
+  agents.get(req.params.id)?.close();
+  save();
+  res.json({ ok: true });
+});
+app.get('/api/machines/:id/chat', (req, res) => res.json(db.chats[req.params.id] || []));
+app.post('/api/machines/:id/chat', (req, res) => {
+  const m = find('machines', req, res); if (!m) return;
+  addChat(m.id, adminName(req.adminId), String(req.body.text || ''), 'admin');
+  res.json({ ok: true });
+});
+// "direcionar": pushes a machine (and optionally a ticket) to a specific admin's desktop app
+app.post('/api/machines/:id/dispatch', (req, res) => {
+  const m = find('machines', req, res); if (!m) return;
+  const targets = [...adminSockets].filter(w => w.adminId === req.body.adminId);
+  if (!targets.length) return res.status(400).json({ error: 'Este administrador não está com o app aberto' });
+  targets.forEach(w => send(w, { type: 'dispatch', machineId: m.id, ticketId: req.body.ticketId || null, by: adminName(req.adminId) }));
+  res.json({ ok: true });
+});
+
+// tickets
+app.get('/api/tickets', (req, res) => res.json(db.tickets));
+app.put('/api/tickets/:id', (req, res) => {
+  const t = find('tickets', req, res); if (!t) return;
+  if (req.body.status) t.status = req.body.status;
+  if ('assignedTo' in req.body) {
+    t.assignedTo = req.body.assignedTo || null;
+    if (t.assignedTo) [...adminSockets].filter(w => w.adminId === t.assignedTo)
+      .forEach(w => send(w, { type: 'dispatch', machineId: t.machineId, ticketId: t.id, by: adminName(req.adminId) }));
+  }
+  t.updatedAt = now();
+  save();
+  pushAgentState(t.machineId);
+  notifyAdmins();
+  res.json({ ok: true });
+});
+app.post('/api/tickets/:id/reply', (req, res) => {
+  const t = find('tickets', req, res); if (!t) return;
+  if (!req.body.text) return res.status(400).json({ error: 'Mensagem vazia' });
+  if (t.status === 'aberto') t.status = 'em_atendimento';
+  ticketMessage(t, adminName(req.adminId), String(req.body.text), 'admin');
+  res.json({ ok: true });
+});
+
+// ---------- WebSocket ----------
+const server = TLS
+  ? https.createServer({ cert: fs.readFileSync(TLS_CERT), key: fs.readFileSync(TLS_KEY) }, app)
+  : http.createServer(app);
+const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 60 * 1024 * 1024 });
+
+// keepalive: routers/port redirects drop idle TCP; also detects dead peers in ~60s
+setInterval(() => wss.clients.forEach(ws => {
+  if (ws.alive === false) return ws.terminate();
+  ws.alive = false;
+  ws.ping();
+}), 30000).unref();
+
+wss.on('connection', (ws, req) => {
+  ws.alive = true;
+  ws.on('pong', () => { ws.alive = true; });
+  const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+  ws.on('message', raw => {
+    let msg;
+    try { msg = JSON.parse(raw); } catch { return; }
+    try {
+      if (!ws.role) return hello(ws, msg, ip);
+      ws.role === 'agent' ? fromAgent(ws, msg) : fromAdmin(ws, msg);
+    } catch (e) { console.error(e); }
+  });
+  ws.on('close', () => {
+    if (ws.role === 'agent' && agents.get(ws.machineId) === ws) {
+      agents.delete(ws.machineId);
+      send(remote.get(ws.machineId), { type: 'session_end', machineId: ws.machineId, reason: 'Máquina desconectou' });
+      remote.delete(ws.machineId);
+      notifyAdmins();
+    }
+    if (ws.role === 'admin') {
+      adminSockets.delete(ws);
+      for (const [mid, a] of remote) if (a === ws) { remote.delete(mid); send(agents.get(mid), { type: 'session_stop' }); }
+    }
+  });
+});
+
+function hello(ws, msg, ip) {
+  if (msg.type !== 'hello') return ws.close();
+  if (msg.role === 'admin') {
+    const adminId = sessionAdmin(msg.token);
+    if (!adminId) return send(ws, { type: 'error', error: 'Token inválido' }) || ws.close();
+    Object.assign(ws, { role: 'admin', adminId });
+    adminSockets.add(ws);
+    return send(ws, { type: 'welcome' });
+  }
+  if (msg.role === 'agent') {
+    let m = msg.token && db.machines.find(x => x.token === msg.token);
+    if (!m) {
+      if (msg.enrollKey !== ENROLL_KEY) return send(ws, { type: 'error', error: 'Chave de registro inválida' }) || ws.close();
+      m = { id: id(), token: crypto.randomBytes(24).toString('hex'), userId: null, createdAt: now() };
+      db.machines.push(m);
+    }
+    Object.assign(m, { info: msg.info || {}, ip, lastSeen: now() });
+    save();
+    agents.get(m.id)?.close();
+    Object.assign(ws, { role: 'agent', machineId: m.id });
+    agents.set(m.id, ws);
+    send(ws, { type: 'welcome', machineId: m.id, token: m.token, chat: db.chats[m.id] || [] });
+    pushAgentState(m.id);
+    notifyAdmins();
+  }
+}
+
+function fromAgent(ws, msg) {
+  const m = db.machines.find(x => x.id === ws.machineId);
+  if (!m) return ws.close();
+  const who = db.users.find(u => u.id === m.userId)?.name || m.info?.hostname || 'Usuário';
+  switch (msg.type) {
+    case 'info':
+      Object.assign(m, { info: msg.info, lastSeen: now() });
+      save();
+      notifyAdmins();
+      break;
+    case 'chat':
+      addChat(m.id, who, String(msg.text || ''), 'user');
+      break;
+    case 'ticket_new': {
+      const t = { id: id(), number: db.tickets.length + 1, machineId: m.id, userId: m.userId, title: String(msg.title || 'Sem título'),
+        status: 'aberto', assignedTo: null, createdAt: now(), updatedAt: now(), messages: [] };
+      db.tickets.push(t);
+      ticketMessage(t, who, String(msg.text || ''), 'user');
+      break;
+    }
+    case 'ticket_msg': {
+      const t = db.tickets.find(x => x.id === msg.ticketId && x.machineId === m.id);
+      if (t) ticketMessage(t, who, String(msg.text || ''), 'user');
+      break;
+    }
+    case 'frame':
+      send(remote.get(m.id), { ...msg, machineId: m.id });
+      break;
+    case 'session_stop': // the user ended the remote access from the agent window
+      send(remote.get(m.id), { type: 'session_end', machineId: m.id, reason: 'O usuário encerrou o acesso', final: true });
+      remote.delete(m.id);
+      notifyAdmins();
+      break;
+  }
+}
+
+function fromAdmin(ws, msg) {
+  const name = adminName(ws.adminId);
+  const agent = agents.get(msg.machineId);
+  const owns = remote.get(msg.machineId) === ws;
+  switch (msg.type) {
+    case 'chat':
+      addChat(msg.machineId, name, String(msg.text || ''), 'admin');
+      break;
+    case 'ticket_reply': {
+      const t = db.tickets.find(x => x.id === msg.ticketId);
+      if (t) { if (t.status === 'aberto') t.status = 'em_atendimento'; ticketMessage(t, name, String(msg.text || ''), 'admin'); }
+      break;
+    }
+    case 'session_start':
+      if (!agent) return send(ws, { type: 'session_end', machineId: msg.machineId, reason: 'Máquina offline' });
+      if (remote.has(msg.machineId) && !owns) return send(ws, { type: 'session_end', machineId: msg.machineId, reason: 'Outro administrador já está conectado', final: true });
+      remote.set(msg.machineId, ws);
+      send(agent, { type: 'session_start', admin: name });
+      notifyAdmins();
+      break;
+    case 'session_stop':
+      if (owns) { remote.delete(msg.machineId); send(agent, { type: 'session_stop' }); notifyAdmins(); }
+      break;
+    case 'input':
+    case 'file':
+      if (owns || msg.type === 'file') send(agent, { ...msg, from: name });
+      break;
+  }
+}
+
+server.listen(PORT, () => console.log(`UpDown Suporte em ${TLS ? 'https' : 'http (sem criptografia!)'}://0.0.0.0:${PORT}  (chave de registro dos agentes: ${ENROLL_KEY === 'troque-esta-chave' ? 'padrão, defina ENROLL_KEY' : 'ENROLL_KEY'})`));
+module.exports = server;

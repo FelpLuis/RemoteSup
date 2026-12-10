@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UpDown Suporte — Painel</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<style>
+  :root { /* UpDown palette */ --navy:#1b0688; --deep:#01017a; --pri:#2100cf; --cyan:#00bff2; --lilac:#c16ffd; --muted-violet:#9579b7;
+    --bg:#f5f4fb; --card:#fff; --line:#e4e1f2; --txt:#120b3d; --mut:#6e6893; --ok:#16a34a; --bad:#dc2626; --warn:#d97706; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px system-ui, Segoe UI, sans-serif; background:var(--bg); color:var(--txt); }
+  header { background:linear-gradient(90deg, var(--deep), var(--navy)); color:#fff; display:flex; align-items:center; gap:24px; padding:0 20px; height:52px; }
+  .logo { display:flex; align-items:center; gap:8px; font-weight:800; font-size:20px; letter-spacing:-.5px; color:#fff; }
+  .logo img { width:28px; height:28px; background:#fff; border-radius:6px; padding:2px; }
+  .logo .up { color:var(--cyan); } .logo small { font-weight:500; font-size:12px; color:var(--lilac); letter-spacing:0; margin-left:4px; }
+  #login .logo { color:var(--navy); justify-content:center; font-size:30px; margin-bottom:16px; } #login .logo img { width:44px; height:44px; }
+  nav button { background:none; border:0; color:#cfc8f5; padding:16px 10px; cursor:pointer; font:inherit; }
+  nav button.on { color:#fff; box-shadow: inset 0 -3px var(--cyan); }
+  header .sp { flex:1 }
+  main { padding:20px; max-width:1300px; margin:auto; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:16px; margin-bottom:16px; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--mut); font-weight:600; font-size:12px; text-transform:uppercase; }
+  input, select, textarea { font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:6px; }
+  button.b { font:inherit; padding:6px 12px; border-radius:6px; border:1px solid var(--line); background:#fff; cursor:pointer; }
+  button.p { background:var(--pri); color:#fff; border-color:var(--pri); }
+  button.d { color:var(--bad); }
+  .dot { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:6px; background:#9ca3af; }
+  .dot.on { background:var(--ok); }
+  .tag { padding:2px 8px; border-radius:10px; font-size:12px; background:#ece9f6; }
+  .tag.aberto { background:#fee2e2; color:var(--bad); } .tag.em_atendimento { background:#fef3c7; color:var(--warn); } .tag.fechado { background:#dcfce7; color:var(--ok); }
+  .mut { color:var(--mut); font-size:12px; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  .grid { display:grid; grid-template-columns: 380px 1fr; gap:16px; }
+  .list div.it { padding:10px; border-bottom:1px solid var(--line); cursor:pointer; }
+  .list div.it.sel { background:#efeaff; box-shadow: inset 3px 0 var(--pri); }
+  .msgs { max-height:420px; overflow:auto; display:flex; flex-direction:column; gap:8px; margin:12px 0; }
+  .msg { padding:8px 12px; border-radius:8px; max-width:75%; background:#f1f5f9; }
+  .msg.admin { align-self:flex-end; background:#e6e0ff; }
+  .tag.sess { background:#e0f7fd; color:#0077a0; }
+  #login { max-width:340px; margin:12vh auto; }
+  #login input { width:100%; margin-bottom:10px; }
+  .err { color:var(--bad); }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+const fmt = d => d ? new Date(d).toLocaleString('pt-BR') : '';
+const LOGO = '<div class="logo"><img src="/favicon.svg" alt=""><span><span class="up">up</span>down<small>suporte</small></span></div>';
+const STATUS = { aberto: 'Aberto', em_atendimento: 'Em atendimento', fechado: 'Fechado' };
+// "manter conectado" keeps the login in localStorage; otherwise it dies with the tab
+let token = localStorage.token || sessionStorage.token, me = JSON.parse(localStorage.me || sessionStorage.me || 'null'), tab = 'machines', selTicket = null, selMachine = null;
+let data = { machines: [], users: [], tickets: [], admins: [] };
+
+async function agentConfig() {
+  const cfg = await api('/agent-config');
+  const a = Object.assign(document.createElement('a'), { download: 'config.json', href: URL.createObjectURL(new Blob([JSON.stringify(cfg, null, 2)], { type: 'application/json' })) });
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+async function api(path, method = 'GET', body) {
+  const r = await fetch('/api' + path, { method, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: body && JSON.stringify(body) });
+  if (r.status === 401 && path !== '/login') { logout(false); throw new Error('Sessão expirada'); }
+  const j = await r.json();
+  if (!r.ok) { alert(j.error || 'Erro'); throw new Error(j.error); }
+  return j;
+}
+function logout(server = true) {
+  if (server && token) fetch('/api/logout', { method: 'POST', headers: { Authorization: 'Bearer ' + token } });
+  localStorage.clear(); sessionStorage.clear(); token = null; render();
+}
+
+async function load() {
+  [data.machines, data.users, data.tickets, data.admins] = await Promise.all(['/machines', '/users', '/tickets', '/admins'].map(p => api(p)));
+  render();
+}
+
+function render() {
+  if (!token) return $('#app').innerHTML = `
+    <div id="login" class="card">${LOGO}
+      <form onsubmit="login(event)"><input name="u" placeholder="Usuário" required><input name="p" type="password" placeholder="Senha" required>
+      <label class="mut" style="display:flex;gap:6px;align-items:center;margin-bottom:10px"><input type="checkbox" name="k" checked style="width:auto;margin:0"> Manter conectado</label>
+      <button class="b p" style="width:100%">Entrar</button><p class="err" id="lerr"></p></form></div>`;
+  const tabs = { machines: 'Máquinas', tickets: 'Chamados', users: 'Usuários', admins: 'Administradores' };
+  const open = data.tickets.filter(t => t.status !== 'fechado').length;
+  $('#app').innerHTML = `
+    <header>${LOGO}<nav>${Object.entries(tabs).map(([k, v]) => `<button class="${k === tab ? 'on' : ''}" onclick="tab='${k}';render()">${v}${k === 'tickets' && open ? ` (${open})` : ''}</button>`).join('')}</nav>
+      <span class="sp"></span><span>${esc(me?.name)}</span><button class="b" onclick="logout()">Sair</button></header>
+    <main>${views[tab]()}</main>`;
+  document.querySelectorAll('.msgs').forEach(m => m.scrollTop = m.scrollHeight);
+}
+
+async function login(e) {
+  e.preventDefault();
+  const r = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: e.target.u.value, password: e.target.p.value, remember: e.target.k.checked }) });
+  const j = await r.json();
+  if (!r.ok) return $('#lerr').textContent = j.error;
+  const st = e.target.k.checked ? localStorage : sessionStorage;
+  token = st.token = j.token; me = j.admin; st.me = JSON.stringify(me);
+  load();
+}
+
+const userName = id => data.users.find(u => u.id === id)?.name || '—';
+const adminOpts = (sel, onlineOnly) => data.admins.filter(a => !onlineOnly || a.online).map(a => `<option value="${a.id}" ${a.id === sel ? 'selected' : ''}>${esc(a.name)}${a.online ? ' ●' : ''}</option>`).join('');
+const machineName = id => { const m = data.machines.find(x => x.id === id); return m ? (m.alias || m.info?.hostname || m.id) : '(removida)'; };
+const gb = b => b ? (b / 1024 ** 3).toFixed(1) + ' GB' : '';
+
+const views = {
+  machines: () => `
+    <div class="card"><h3>Máquinas (${data.machines.filter(m => m.online).length} online / ${data.machines.length})</h3>
+    <p><button onclick="agentConfig()">Baixar config.json dos apps</button> <span class="mut">coloque ao lado do UpDownSuporte.exe e do UpDownSuporteAdmin.exe (já leva o certificado e a chave de registro)</span></p>
+    <p class="mut">"Direcionar" abre a máquina no app do administrador escolhido (precisa estar com o app aberto — marcado com ●).</p>
+    <table><tr><th>Máquina</th><th>Sistema / Hardware</th><th>Rede</th><th>Usuário vinculado</th><th>Ações</th></tr>
+    ${data.machines.map(m => `<tr>
+      <td><span class="dot ${m.online ? 'on' : ''}"></span><b>${esc(m.alias || m.info?.hostname)}</b>${m.inSession ? ' <span class="tag sess">em sessão</span>' : ''}
+        <div class="mut">ID ${m.id} · login Windows: ${esc(m.info?.winUser)}</div><div class="mut">visto ${fmt(m.lastSeen)}</div></td>
+      <td>${esc(m.info?.os)}<div class="mut">${esc(m.info?.cpu)} · ${m.info?.cores || ''} núcleos</div>
+        <div class="mut">RAM ${gb(m.info?.ramTotal)} (${m.info?.ramPercent ?? '?'}% uso) · Disco ${gb(m.info?.diskFree)} livres de ${gb(m.info?.diskTotal)}</div></td>
+      <td>${esc(m.ip)}<div class="mut">local ${esc(m.info?.localIp)}</div></td>
+      <td><select onchange="api('/machines/${m.id}','PUT',{userId:this.value}).then(load)"><option value="">— nenhum —</option>
+        ${data.users.map(u => `<option value="${u.id}" ${u.id === m.userId ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}</select></td>
+      <td><div class="row">
+        <select id="disp-${m.id}"><option value="">Direcionar a…</option>${adminOpts(null, true)}</select>
+        <button class="b" onclick="dispatch('${m.id}')">Enviar</button>
+        <button class="b" onclick="alias('${m.id}')">Renomear</button>
+        <button class="b d" onclick="confirm('Remover máquina? O agente precisará se registrar de novo.') && api('/machines/${m.id}','DELETE').then(load)">Remover</button></div></td>
+    </tr>`).join('') || '<tr><td colspan=5 class="mut">Nenhuma máquina registrada. Instale o agente nos computadores.</td></tr>'}
+    </table></div>`,
+
+  tickets: () => {
+    const list = [...data.tickets].sort((a, b) => (a.status === 'fechado') - (b.status === 'fechado') || b.updatedAt.localeCompare(a.updatedAt));
+    const t = data.tickets.find(x => x.id === selTicket);
+    return `<div class="grid">
+      <div class="card list" style="padding:0">${list.map(x => `<div class="it ${x.id === selTicket ? 'sel' : ''}" onclick="selTicket='${x.id}';render()">
+        <div class="row"><b>#${x.number} ${esc(x.title)}</b><span class="sp"></span><span class="tag ${x.status}">${STATUS[x.status]}</span></div>
+        <div class="mut">${esc(userName(x.userId))} · ${esc(machineName(x.machineId))} · ${fmt(x.updatedAt)}</div></div>`).join('') || '<div class="it mut">Nenhum chamado</div>'}</div>
+      <div class="card">${t ? `
+        <div class="row"><h3 style="margin:0">#${t.number} ${esc(t.title)}</h3></div>
+        <p class="mut">${esc(userName(t.userId))} · máquina ${esc(machineName(t.machineId))} · aberto ${fmt(t.createdAt)}</p>
+        <div class="row">
+          Status <select onchange="api('/tickets/${t.id}','PUT',{status:this.value}).then(load)">${Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${k === t.status ? 'selected' : ''}>${v}</option>`).join('')}</select>
+          Responsável <select onchange="api('/tickets/${t.id}','PUT',{assignedTo:this.value}).then(load)"><option value="">— ninguém —</option>${adminOpts(t.assignedTo)}</select>
+        </div>
+        <div class="msgs">${t.messages.map(m => `<div class="msg ${m.side}"><div class="mut">${esc(m.from)} · ${fmt(m.at)}</div>${esc(m.text).replace(/\n/g, '<br>')}</div>`).join('')}</div>
+        <form class="row" onsubmit="event.preventDefault(); api('/tickets/${t.id}/reply','POST',{text:this.r.value}).then(()=>{this.r.value='';load()})">
+          <textarea id="reply" name="r" rows="2" style="flex:1" placeholder="Responder ao usuário…" required></textarea><button class="b p">Enviar</button></form>
+      ` : '<p class="mut">Selecione um chamado.</p>'}</div></div>`;
+  },
+
+  users: () => `
+    <div class="card"><h3>Novo usuário</h3>
+      <form class="row" onsubmit="event.preventDefault(); api('/users','POST',Object.fromEntries(new FormData(this))).then(()=>{this.reset();load()})">
+        <input name="name" placeholder="Nome" required><input name="email" placeholder="E-mail"><input name="phone" placeholder="Telefone"><input name="department" placeholder="Setor">
+        <button class="b p">Criar</button></form></div>
+    <div class="card"><table><tr><th>Nome</th><th>Contato</th><th>Setor</th><th>Máquinas</th><th></th></tr>
+    ${data.users.map(u => `<tr><td><b>${esc(u.name)}</b></td><td>${esc(u.email)}<div class="mut">${esc(u.phone)}</div></td><td>${esc(u.department)}</td>
+      <td>${data.machines.filter(m => m.userId === u.id).map(m => `<span class="dot ${m.online ? 'on' : ''}"></span>${esc(m.alias || m.info?.hostname)}`).join('<br>') || '<span class="mut">nenhuma</span>'}</td>
+      <td><button class="b" onclick="editUser('${u.id}')">Editar</button> <button class="b d" onclick="confirm('Excluir usuário?') && api('/users/${u.id}','DELETE').then(load)">Excluir</button></td></tr>`).join('')}
+    </table><p class="mut">Para vincular um usuário a uma máquina, use a coluna "Usuário vinculado" na aba Máquinas.</p></div>`,
+
+  admins: () => `
+    <div class="card"><h3>Novo administrador</h3>
+      <form class="row" onsubmit="event.preventDefault(); api('/admins','POST',Object.fromEntries(new FormData(this))).then(()=>{this.reset();load()})">
+        <input name="name" placeholder="Nome"><input name="username" placeholder="Login" required><input name="password" type="password" placeholder="Senha" required>
+        <button class="b p">Criar</button></form></div>
+    <div class="card"><table><tr><th>Nome</th><th>Login</th><th>App</th><th></th></tr>
+    ${data.admins.map(a => `<tr><td>${esc(a.name)}</td><td>${esc(a.username)}</td><td><span class="dot ${a.online ? 'on' : ''}"></span>${a.online ? 'aberto' : 'fechado'}</td>
+      <td><button class="b" onclick="pwd('${a.id}')">Trocar senha</button> ${a.id !== me.id ? `<button class="b d" onclick="confirm('Excluir administrador?') && api('/admins/${a.id}','DELETE').then(load)">Excluir</button>` : ''}</td></tr>`).join('')}
+    </table></div>`,
+};
+
+function dispatch(mid) {
+  const adminId = $('#disp-' + mid).value;
+  if (!adminId) return alert('Escolha um administrador');
+  api(`/machines/${mid}/dispatch`, 'POST', { adminId }).then(() => alert('Enviado ao app do administrador'));
+}
+function alias(mid) { const v = prompt('Nome de exibição da máquina:'); if (v !== null) api(`/machines/${mid}`, 'PUT', { alias: v }).then(load); }
+function pwd(aid) { const v = prompt('Nova senha:'); if (v) api(`/admins/${aid}`, 'PUT', { password: v }).then(() => alert('Senha alterada')); }
+function editUser(uid) {
+  const u = data.users.find(x => x.id === uid), r = {};
+  for (const [k, label] of [['name', 'Nome'], ['email', 'E-mail'], ['phone', 'Telefone'], ['department', 'Setor']]) {
+    const v = prompt(label, u[k]); if (v === null) return; r[k] = v;
+  }
+  api(`/users/${uid}`, 'PUT', r).then(load);
+}
+
+render();
+if (token) load();
+// shortcut: panel polls every 5s instead of a live socket; fine for a helpdesk-sized team.
+// skips while the admin is typing/choosing so the form isn't wiped.
+setInterval(() => token && !['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement?.tagName) && load().catch(() => {}), 5000);
+</script>
+</body>
+</html>
