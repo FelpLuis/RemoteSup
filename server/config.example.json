@@ -1,6 +1,6 @@
 {
   "port": 48080,
-  "publicHost": "190.111.110.13",
+  "publicHost": "suporteinterno.updown.com.br",
   "enrollKey": "TROQUE-por-uma-chave-longa",
   "adminPassword": "TROQUE-senha-inicial-do-admin"
 }
