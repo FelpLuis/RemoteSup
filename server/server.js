@@ -118,6 +118,16 @@ app.post('/api/logout', (req, res) => {
   save();
   res.json({ ok: true });
 });
+// ready-made config.json for the Windows apps: server address, enroll key and the pinned certificate
+app.get('/api/agent-config', (req, res) => {
+  const host = cfg.publicHost || req.hostname;
+  res.setHeader('Content-Disposition', 'attachment; filename="config.json"');
+  res.json({
+    server: `${TLS ? 'https' : 'http'}://${host}:${cfg.publicPort || PORT}`,
+    enrollKey: ENROLL_KEY,
+    ...(TLS && { cert: fs.readFileSync(TLS_CERT, 'utf8') }),
+  });
+});
 const find = (list, req, res) => {
   const item = db[list].find(x => x.id === req.params.id);
   if (!item) res.status(404).json({ error: 'Não encontrado' });

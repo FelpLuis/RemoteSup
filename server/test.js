@@ -39,6 +39,11 @@ test('fluxo completo', async () => {
     return r.json();
   };
   assert.strictEqual((await fetch(base + '/api/machines')).status, 401);
+  assert.strictEqual((await fetch(base + '/api/agent-config')).status, 401);
+  const ac = await api('/agent-config');
+  assert.strictEqual(ac.enrollKey, 'k');
+  assert.match(ac.server, /^http:\/\/.+:18089$/);  // no tls/ in tests, so no cert either
+  assert.ok(!ac.cert);
 
   const bad = client({ type: 'hello', role: 'agent', enrollKey: 'errada' });
   assert.match((await bad.next(m => m.type === 'error')).error, /inválida/);

@@ -5,6 +5,9 @@ import json
 import os
 import queue
 import re
+import subprocess
+import sys
+import tempfile
 import time
 import tkinter as tk
 import urllib.error
@@ -13,7 +16,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from PIL import Image, ImageTk
 
-from common import BG, CYAN, NAVY, Link, brand, data_dir, load_json, save_json, ssl_context
+from common import BG, CYAN, NAVY, Link, app_dir, brand, data_dir, load_json, pinned_cert, save_json, ssl_context
 
 PREFS = os.path.join(data_dir(), "admin.json")
 STATUS = {"aberto": "Aberto", "em_atendimento": "Em atendimento", "fechado": "Fechado"}
@@ -56,7 +59,8 @@ class Api:
 
 
 def login_dialog(root):
-    prefs = load_json(PREFS, {"server": "https://190.111.110.13:48080", "username": ""})
+    server = load_json(os.path.join(app_dir(), "config.json"), {}).get("server", "https://190.111.110.13:48080")
+    prefs = load_json(PREFS, {"server": server, "username": ""})
     if prefs.get("token"):  # "manter conectado": reuse the saved login while the server still accepts it
         api = Api(prefs["server"])
         api.token = prefs["token"]
@@ -97,6 +101,21 @@ def login_dialog(root):
     vals["password"].focus()
     root.wait_window(win)
     return result
+
+
+def trust_cert_for_browser():
+    """Once per PC: add the server certificate to the user's trusted roots so Edge/Chrome open the panel without a warning.
+    Windows shows its own confirmation dialog; nothing happens if the user declines."""
+    prefs, cert = load_json(PREFS, {}), pinned_cert()
+    if sys.platform != "win32" or not cert or prefs.get("certTrusted") == cert.decode(errors="ignore"):
+        return
+    path = os.path.join(tempfile.gettempdir(), "updown-suporte.cer")
+    with open(path, "wb") as f:
+        f.write(cert)
+    ok = subprocess.run(["certutil", "-user", "-addstore", "Root", path], capture_output=True, creationflags=0x08000000).returncode == 0
+    if ok:
+        prefs["certTrusted"] = cert.decode(errors="ignore")
+        save_json(PREFS, prefs)
 
 
 class Viewer:
@@ -437,5 +456,6 @@ if __name__ == "__main__":
     root.withdraw()
     r = login_dialog(root)
     if r:
+        trust_cert_for_browser()
         App(root, r["api"], r["admin"])
         root.mainloop()

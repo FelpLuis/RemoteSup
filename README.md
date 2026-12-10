@@ -10,27 +10,31 @@ Suporte remoto (estilo AnyDesk/TeamViewer) com 3 partes:
 
 ## 1. Servidor (LXC Debian/Ubuntu no Proxmox, sem SSH)
 
-Tudo pelo **Console** do container na interface web do Proxmox (CT → Console), como root:
+Tudo pelo **Shell do host** na interface web do Proxmox (Datacenter → seu nó → **Shell**), como root.
+Troque `105` pelo ID do container:
 
 ```bash
-apt-get update && apt-get install -y git
-git clone -b claude/exciting-keller-uhkkxb https://github.com/FelpLuis/RemoteSup.git /opt/updown-suporte
+apt-get install -y git
+git clone -b claude/exciting-keller-uhkkxb https://github.com/FelpLuis/RemoteSup.git /root/updown-suporte
 # repositório privado: https://SEU_TOKEN@github.com/FelpLuis/RemoteSup.git
-cd /opt/updown-suporte/server && ./install.sh
+/root/updown-suporte/server/install.sh 105
 ```
 
-O `install.sh` instala o Node 22, gera `config.json` com **chave de registro e senha do admin aleatórias** (mostradas na tela; anote),
-cria um certificado HTTPS para o IP `190.111.110.13` e registra o serviço systemd `updown-suporte` (reinicia sozinho, sobe no boot).
-Para atualizar: `git pull && ./install.sh`. Logs: `journalctl -u updown-suporte -f`.
+Rodado no host com o ID do CT, o `install.sh` faz tudo:
+1. copia a pasta `server/` para `/opt/updown-suporte` dentro do CT (liga o CT se estiver parado);
+2. dentro do CT: instala o Node 22, gera `config.json` com **chave de registro e senha do admin aleatórias** (mostradas na tela; anote),
+   cria o certificado HTTPS para `190.111.110.13` e registra o serviço systemd `updown-suporte` (reinicia sozinho, sobe no boot);
+3. no host: **redireciona a porta TCP 48080** que chega na interface de internet para o IP do CT (iptables DNAT),
+   gravado no serviço `updown-forward` para voltar após reiniciar o host. Se o CT já tiver o IP público, pula esta parte.
 
-Alternativa sem git no container — no shell do **host** Proxmox: `pct push <CTID> updown.tar.gz /root/updown.tar.gz`.
+É a única porta: painel, API e conexões dos apps passam por ela. Para atualizar: `cd /root/updown-suporte && git pull && server/install.sh 105`
+(config, certificado e dados do CT são preservados). Logs: `pct exec 105 -- journalctl -u updown-suporte -f`.
 
-**Redirecionamento (porta alta):** encaminhe **TCP 48080** do IP público `190.111.110.13` para o IP interno do container
-(no host Proxmox ou no roteador/firewall). É a única porta: painel, API e conexões dos apps passam por ela.
-Para usar outra porta, altere `port` em `server/config.json` e rode `./install.sh` de novo.
+- Outra porta: altere `port` em `/opt/updown-suporte/config.json` no CT e rode o `install.sh 105` de novo.
+- O IP do CT fica gravado no redirecionamento: dê um IP fixo ao CT ou rode o `install.sh` de novo se ele mudar.
+- Sem acesso ao host (só ao console do CT): rode `./install.sh` dentro do CT; aí o redirecionamento da porta 48080 tem que ser feito por quem administra o host/roteador.
 
-Painel: `https://190.111.110.13:48080` (o navegador avisa que o certificado é próprio — aceite uma vez).
-Teste: `npm test`.
+Painel: `https://190.111.110.13:48080`. Teste: `npm test`.
 
 ## 2. Gerar os .exe
 
@@ -38,10 +42,10 @@ Automático: o workflow **Build Windows apps** (GitHub Actions) gera `UpDownSupo
 
 ## 3. Instalar o agente no PC do usuário (serviço do Windows)
 
-Numa pasta fixa (ex.: `C:\Program Files\UpDownSuporte`) coloque:
-- `UpDownSuporte.exe`
-- `config.json` — `{ "server": "https://190.111.110.13:48080", "enrollKey": "<chave do install.sh>" }`
-- `server.cer` — baixe de `https://190.111.110.13:48080/server.cer` (os apps só confiam nesse certificado)
+No painel → **Máquinas** → **Baixar config.json dos apps**. Esse arquivo já leva o endereço do servidor, a chave de registro
+e o **certificado** (os apps só confiam nele) — não há mais nada para copiar.
+
+Numa pasta fixa (ex.: `C:\Program Files\UpDownSuporte`) coloque `UpDownSuporte.exe` + esse `config.json`.
 
 Execute `UpDownSuporte.exe` uma vez (pede UAC): ele instala o **serviço do Windows "UpDown Suporte"** (início automático,
 reinicia se cair) e sai. O serviço roda como SYSTEM e mantém o agente aberto na sessão de quem estiver no computador —
@@ -56,7 +60,8 @@ A máquina aparece no painel → **Máquinas** → escolha o **usuário vinculad
 
 ## 4. App do técnico
 
-`UpDownSuporteAdmin.exe` + `server.cer` na mesma pasta. Servidor: `https://190.111.110.13:48080`.
+`UpDownSuporteAdmin.exe` + o mesmo `config.json` na mesma pasta. No primeiro login ele instala o certificado do servidor
+nos certificados confiáveis do usuário do Windows (o Windows pede confirmação uma vez), e o painel passa a abrir no Edge/Chrome sem aviso.
 
 ## Manter conectado
 

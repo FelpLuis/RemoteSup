@@ -57,6 +57,11 @@ const STATUS = { aberto: 'Aberto', em_atendimento: 'Em atendimento', fechado: 'F
 let token = localStorage.token || sessionStorage.token, me = JSON.parse(localStorage.me || sessionStorage.me || 'null'), tab = 'machines', selTicket = null, selMachine = null;
 let data = { machines: [], users: [], tickets: [], admins: [] };
 
+async function agentConfig() {
+  const cfg = await api('/agent-config');
+  const a = Object.assign(document.createElement('a'), { download: 'config.json', href: URL.createObjectURL(new Blob([JSON.stringify(cfg, null, 2)], { type: 'application/json' })) });
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
 async function api(path, method = 'GET', body) {
   const r = await fetch('/api' + path, { method, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: body && JSON.stringify(body) });
   if (r.status === 401 && path !== '/login') { logout(false); throw new Error('Sessão expirada'); }
@@ -107,6 +112,7 @@ const gb = b => b ? (b / 1024 ** 3).toFixed(1) + ' GB' : '';
 const views = {
   machines: () => `
     <div class="card"><h3>Máquinas (${data.machines.filter(m => m.online).length} online / ${data.machines.length})</h3>
+    <p><button onclick="agentConfig()">Baixar config.json dos apps</button> <span class="mut">coloque ao lado do UpDownSuporte.exe e do UpDownSuporteAdmin.exe (já leva o certificado e a chave de registro)</span></p>
     <p class="mut">"Direcionar" abre a máquina no app do administrador escolhido (precisa estar com o app aberto — marcado com ●).</p>
     <table><tr><th>Máquina</th><th>Sistema / Hardware</th><th>Rede</th><th>Usuário vinculado</th><th>Ações</th></tr>
     ${data.machines.map(m => `<tr>

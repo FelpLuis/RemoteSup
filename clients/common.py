@@ -32,13 +32,23 @@ def save_json(path, obj):
         json.dump(obj, f, indent=1)
 
 
+def pinned_cert():
+    """Server certificate the apps trust: "cert" inside config.json (as the panel downloads it) or a server.cer file."""
+    cert = load_json(os.path.join(app_dir(), "config.json"), {}).get("cert")
+    if cert:
+        return cert.encode()
+    try:
+        with open(os.path.join(app_dir(), "server.cer"), "rb") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
 def ssl_context():
-    """Trust only the server's own certificate when server.cer sits next to the app (self-signed on a bare IP)."""
-    path = os.path.join(app_dir(), "server.cer")
-    if not os.path.exists(path):
-        return ssl.create_default_context()  # server with a regular CA certificate
-    with open(path, "rb") as f:
-        data = f.read()
+    """Trust only the pinned certificate when there is one (self-signed on a bare IP), else the normal CA store."""
+    data = pinned_cert()
+    if not data:
+        return ssl.create_default_context()
     ctx = ssl.create_default_context(cadata=data.decode() if data.lstrip().startswith(b"-----") else data)
     ctx.verify_flags &= ~getattr(ssl, "VERIFY_X509_STRICT", 0)  # pinned self-signed cert; strict CA checks add nothing
     return ctx
