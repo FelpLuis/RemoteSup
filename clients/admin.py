@@ -17,7 +17,8 @@ from tkinter import filedialog, messagebox, ttk
 
 from PIL import Image, ImageTk
 
-from common import BG, CYAN, NAVY, Link, app_dir, brand, data_dir, load_json, pinned_cert, save_json, ssl_context, update_exe
+from common import (BAD, BG, CARD, CYAN, NAVY, ChatView, Link, StatusPill, app_dir, brand, card, data_dir, header_button,
+                    load_json, pinned_cert, save_json, ssl_context, stripe, update_exe, when)
 
 PREFS = os.path.join(data_dir(), "admin.json")
 WHOAMI = 78
@@ -71,36 +72,47 @@ def login_dialog(root):
         except Exception:
             pass
     win = tk.Toplevel(root)
-    win.title("UpDown Suporte — Login")
+    win.title("UpDown Suporte — Entrar")
     win.resizable(False, False)
     win.configure(bg=BG)
-    head = tk.Frame(win)
-    head.grid(row=0, column=0, columnspan=2, sticky="ew")
-    brand(head, "técnico")
+    brand(win, "técnico")
+    body = card(win, fill="both", expand=True, padx=20, pady=20)
+    inner = ttk.Frame(body, style="Card.TFrame", padding=(26, 22))
+    inner.pack(fill="both", expand=True)
+    ttk.Label(inner, text="Entrar", style="Title.TLabel").pack(anchor="w")
+    ttk.Label(inner, text="Use o mesmo login do painel de gerência.", style="CardMuted.TLabel").pack(anchor="w", pady=(2, 16))
     vals, result = {}, {}
-    for i, (k, label) in enumerate((("server", "Servidor"), ("username", "Usuário"), ("password", "Senha"))):
-        ttk.Label(win, text=label).grid(row=i + 1, column=0, sticky="w", padx=8, pady=4)
-        vals[k] = ttk.Entry(win, width=34, show="*" if k == "password" else "")
+    for k, label in (("username", "Usuário"), ("password", "Senha"), ("server", "Servidor")):
+        ttk.Label(inner, text=label, style="Card.TLabel", font=("Segoe UI", 9, "bold")).pack(anchor="w")
+        vals[k] = ttk.Entry(inner, width=38, show="•" if k == "password" else "")
         vals[k].insert(0, prefs.get(k, ""))
-        vals[k].grid(row=i + 1, column=1, padx=8, pady=4)
+        vals[k].pack(fill="x", pady=(3, 12))
     keep = tk.BooleanVar(value=True)
-    ttk.Checkbutton(win, text="Manter conectado", variable=keep).grid(row=4, column=1, sticky="w", padx=8)
+    ttk.Checkbutton(inner, text="Manter conectado", variable=keep, style="Card.TCheckbutton").pack(anchor="w")
+    err = ttk.Label(inner, text="", style="Card.TLabel", foreground=BAD, wraplength=300)
+    err.pack(anchor="w", pady=(8, 0))
+    btn = ttk.Button(inner, text="Entrar")
+    btn.pack(fill="x", pady=(8, 0))
 
     def go(_=None):
+        err.config(text="")
+        btn.config(text="Entrando…", state="disabled")
+        win.update_idletasks()
         api = Api(vals["server"].get())
         try:
             r = api("/login", "POST", {"username": vals["username"].get(), "password": vals["password"].get(), "remember": keep.get()})
         except Exception as e:
-            return messagebox.showerror("Login", str(e), parent=win)
+            btn.config(text="Entrar", state="normal")
+            return err.config(text=str(getattr(e, "reason", e)) if not isinstance(e, RuntimeError) else str(e))
         api.token = r["token"]
         save_json(PREFS, {"server": api.server, "username": vals["username"].get(), "token": api.token if keep.get() else None})
         result.update(api=api, admin=r["admin"])
         win.destroy()
 
-    ttk.Button(win, text="Entrar", command=go).grid(row=5, column=1, sticky="e", padx=8, pady=8)
+    btn.config(command=go)
     win.bind("<Return>", go)
     win.protocol("WM_DELETE_WINDOW", root.destroy)
-    vals["password"].focus()
+    (vals["password"] if prefs.get("username") else vals["username"]).focus()
     root.wait_window(win)
     return result
 
@@ -120,25 +132,42 @@ def trust_cert_for_browser():
         save_json(PREFS, prefs)
 
 
+def tool(parent, text, command, side="left"):
+    """Flat button for the dark viewer toolbar."""
+    b = tk.Label(parent, text=text, bg=NAVY, fg="white", font=("Segoe UI", 10), padx=12, pady=6, cursor="hand2")
+    b.bind("<Button-1>", lambda e: command())
+    b.bind("<Enter>", lambda e: b.config(bg="#2a169b"))
+    b.bind("<Leave>", lambda e: b.config(bg=NAVY))
+    b.pack(side=side, padx=1)
+    return b
+
+
 class Viewer:
     """Remote screen window for one machine."""
 
     def __init__(self, app, mid):
         self.app, self.mid, self.photo, self.box, self.last_move = app, mid, None, None, 0
         self.win = tk.Toplevel(app.root)
-        self.win.title(f"Acesso remoto — {app.mname(mid)}")
+        self.win.title(f"{app.mname(mid)} — Acesso remoto")
         self.win.geometry("1280x800")
-        bar = ttk.Frame(self.win)
+        self.win.configure(bg="#0b0730")
+        bar = tk.Frame(self.win, bg=NAVY)
         bar.pack(fill="x")
-        ttk.Button(bar, text="Enviar arquivo", command=lambda: app.send_file(mid)).pack(side="left", padx=2, pady=2)
-        ttk.Button(bar, text="Chat", command=lambda: app.open_chat(mid)).pack(side="left", padx=2)
-        ttk.Button(bar, text="Encerrar", command=self.close).pack(side="left", padx=2)
+        tk.Label(bar, text=app.mname(mid), bg=NAVY, fg="white", font=("Segoe UI", 11, "bold")).pack(side="left", padx=(14, 12), pady=6)
+        tool(bar, "Enviar arquivo", lambda: app.send_file(mid))
+        tool(bar, "Chat", lambda: app.open_chat(mid))
+        self.fs = tool(bar, "Tela cheia", self.fullscreen)
         self.keep = tk.BooleanVar(value=True)
-        ttk.Checkbutton(bar, text="Manter conectado (reconecta após queda ou reinício)", variable=self.keep).pack(side="left", padx=8)
+        tk.Checkbutton(bar, text="Manter conectado", variable=self.keep, bg=NAVY, fg="#cfc8f5", selectcolor=NAVY, activebackground=NAVY,
+                       activeforeground="white", bd=0, highlightthickness=0, font=("Segoe UI", 9)).pack(side="left", padx=10)
+        end = tool(bar, "Encerrar", self.close, side="right")
+        end.config(bg=BAD)
+        end.bind("<Enter>", lambda e: end.config(bg="#b91c1c"))
+        end.bind("<Leave>", lambda e: end.config(bg=BAD))
         self.waiting = False
-        self.info = ttk.Label(bar, text="Aguardando imagem…")
-        self.info.pack(side="left", padx=10)
-        self.screen = tk.Label(self.win, bg="black", takefocus=1)
+        self.info = tk.Label(bar, text="Aguardando imagem…", bg=NAVY, fg=CYAN, font=("Segoe UI", 9))
+        self.info.pack(side="right", padx=12)
+        self.screen = tk.Label(self.win, bg="#0b0730", takefocus=1, fg="#8f88c4", font=("Segoe UI", 12), text="Conectando à máquina…")
         self.screen.pack(fill="both", expand=True)
         s = self.screen
         s.bind("<Motion>", lambda e: self.mouse(e, "move"))
@@ -152,6 +181,11 @@ class Viewer:
         self.start()
         s.focus_set()
 
+    def fullscreen(self):
+        full = not self.win.attributes("-fullscreen")
+        self.win.attributes("-fullscreen", full)
+        self.fs.config(text="Sair da tela cheia" if full else "Tela cheia")
+
     def start(self):
         self.waiting = False
         self.app.link.send({"type": "session_start", "machineId": self.mid})
@@ -159,7 +193,7 @@ class Viewer:
     def ended(self, m):
         if self.keep.get() and not m.get("final"):  # never retry when the user ended it or another tech holds it
             self.waiting = True  # App retries when the machine shows up online again
-            self.info.config(text=f"{m.get('reason', '')} — aguardando a máquina voltar para reconectar…")
+            self.info.config(text=f"{m.get('reason', '')} — aguardando a máquina voltar para reconectar…", fg="#ffd27a")
         else:
             self.close(notify=False)
             messagebox.showinfo("Sessão encerrada", f"{self.app.mname(self.mid)}: {m.get('reason', '')}")
@@ -193,7 +227,7 @@ class Viewer:
         self.box = ((W - w) / 2, (H - h) / 2, w, h)  # image is centered in the label
         self.photo = ImageTk.PhotoImage(im.resize((w, h), Image.BILINEAR))
         self.screen.config(image=self.photo)
-        self.info.config(text="Conectado — clique na tela para controlar o teclado")
+        self.info.config(text="● Conectado — clique na tela para usar o teclado", fg=CYAN)
 
     def close(self, notify=True):
         if notify:
@@ -202,29 +236,38 @@ class Viewer:
         self.win.destroy()
 
 
+def entry_row(parent, on_send, label="Enviar"):
+    row = ttk.Frame(parent, style="Card.TFrame")
+    row.pack(fill="x", pady=(10, 0))
+    e = ttk.Entry(row)
+    e.pack(side="left", fill="x", expand=True)
+    e.bind("<Return>", lambda _: on_send())
+    ttk.Button(row, text=label, command=on_send).pack(side="left", padx=(8, 0))
+    return e
+
+
 class ChatWin:
     def __init__(self, app, mid):
         self.app, self.mid = app, mid
         self.win = tk.Toplevel(app.root)
         self.win.title(f"Chat — {app.mname(mid)}")
-        self.win.geometry("420x420")
-        self.box = tk.Text(self.win, state="disabled", wrap="word", relief="flat", padx=8, pady=6)
-        self.box.pack(fill="both", expand=True)
-        row = ttk.Frame(self.win)
-        row.pack(fill="x")
-        self.entry = ttk.Entry(row)
-        self.entry.pack(side="left", fill="x", expand=True, padx=4, pady=4)
-        self.entry.bind("<Return>", lambda e: self.send())
-        ttk.Button(row, text="Enviar", command=self.send).pack(side="left", padx=4)
+        self.win.geometry("460x520")
+        self.win.configure(bg=CARD)
+        body = ttk.Frame(self.win, style="Card.TFrame", padding=14)
+        body.pack(fill="both", expand=True)
+        m = next((x for x in app.machines if x["id"] == mid), {})
+        ttk.Label(body, text=app.mname(mid), style="H.TLabel").pack(anchor="w")
+        ttk.Label(body, text=(m.get("user") or {}).get("name", "sem usuário vinculado"), style="CardMuted.TLabel").pack(anchor="w", pady=(0, 10))
+        self.view = ChatView(body, "Nenhuma mensagem ainda.")
+        self.view.pack(fill="both", expand=True)
+        self.entry = entry_row(body, self.send)
         self.win.protocol("WM_DELETE_WINDOW", lambda: (app.chats.pop(mid, None), self.win.destroy()))
         for c in app.api(f"/machines/{mid}/chat"):
             self.add(c)
+        self.entry.focus_set()
 
     def add(self, c):
-        self.box.config(state="normal")
-        self.box.insert("end", f"{c['from']}: {c['text']}\n")
-        self.box.see("end")
-        self.box.config(state="disabled")
+        self.view.add(c["from"], c["text"], when(c.get("at")), "me" if c.get("side") == "admin" else "them")
 
     def send(self):
         text = self.entry.get().strip()
@@ -232,63 +275,92 @@ class ChatWin:
             self.entry.delete(0, "end")
 
 
+TFILTERS = {"Em aberto": lambda t, me: t["status"] != "fechado", "Meus": lambda t, me: t.get("assignedTo") == me and t["status"] != "fechado",
+            "Aguardando": lambda t, me: t["status"] == "aberto", "Fechados": lambda t, me: t["status"] == "fechado", "Todos": lambda t, me: True}
+
+
 class App:
     def __init__(self, root, api, admin):
         self.root, self.api, self.admin = root, api, admin
         self.machines, self.tickets, self.admins = [], [], []
-        self.viewers, self.chats, self.q = {}, {}, queue.Queue()
+        self.viewers, self.chats, self.q, self._shown = {}, {}, queue.Queue(), None
         root.deiconify()
         root.title(f"UpDown Suporte — {admin['name']}")
-        root.geometry("1000x660")
-        bar = brand(root, f"técnico · {admin['name']}")
-        tk.Button(bar, text="Sair", command=self.logout, bg=NAVY, fg=CYAN, bd=0, activebackground=NAVY).pack(side="right", padx=12)
+        root.geometry("1100x700")
+        root.minsize(860, 560)
+        bar = brand(root, "técnico")
+        header_button(bar, "Sair", self.logout)
+        tk.Label(bar, text=admin["name"], bg=NAVY, fg="white", font=("Segoe UI", 10, "bold")).pack(side="right", padx=(0, 4))
+        self.pill = StatusPill(bar)
+        self.pill.set("Conectando…", "warn")
+        self.status = ttk.Label(root, text="", style="Muted.TLabel")
+        self.status.pack(side="bottom", fill="x", padx=14, pady=(0, 6))
 
-        self.status = ttk.Label(root, text="Conectando…")
-        self.status.pack(fill="x", padx=6)
         self.nb = ttk.Notebook(root)
-        self.nb.pack(fill="both", expand=True, padx=6, pady=6)
+        self.nb.pack(fill="both", expand=True, padx=12, pady=(10, 4))
 
-        mf = ttk.Frame(self.nb, padding=6)
+        # --- machines ---
+        mf = ttk.Frame(self.nb, style="Card.TFrame", padding=14)
         self.nb.add(mf, text="Máquinas")
-        bar = ttk.Frame(mf)
-        bar.pack(fill="x")
-        for text, fn in (("Conectar", self.connect), ("Chat", lambda: self.open_chat(self.sel_machine())),
-                         ("Enviar arquivo", lambda: self.send_file(self.sel_machine())), ("Atualizar", self.refresh)):
-            ttk.Button(bar, text=text, command=fn).pack(side="left", padx=2, pady=2)
-        cols = ("status", "nome", "usuario", "so", "ip", "sessao")
-        self.mtree = ttk.Treeview(mf, columns=cols, show="headings")
-        for c, t, w in zip(cols, ("Status", "Máquina", "Usuário", "Sistema", "IP", "Sessão"), (70, 180, 160, 260, 130, 90)):
-            self.mtree.heading(c, text=t)
-            self.mtree.column(c, width=w)
+        top = ttk.Frame(mf, style="Card.TFrame")
+        top.pack(fill="x", pady=(0, 10))
+        self.mq = tk.StringVar()
+        self.mq.trace_add("write", lambda *_: self.render())
+        ttk.Label(top, text="Buscar", style="CardMuted.TLabel").pack(side="left", padx=(0, 6))
+        ttk.Entry(top, textvariable=self.mq, width=28).pack(side="left")
+        self.mfilter = ttk.Combobox(top, values=("Todas", "Online", "Offline"), state="readonly", width=10)
+        self.mfilter.set("Todas")
+        self.mfilter.bind("<<ComboboxSelected>>", lambda e: self.render())
+        self.mfilter.pack(side="left", padx=8)
+        ttk.Button(top, text="Conectar", command=self.connect).pack(side="right")
+        ttk.Button(top, text="Enviar arquivo", style="Ghost.TButton", command=lambda: self.send_file(self.sel_machine())).pack(side="right", padx=6)
+        ttk.Button(top, text="Chat", style="Ghost.TButton", command=lambda: self.open_chat(self.sel_machine())).pack(side="right")
+        cols = ("nome", "usuario", "status", "so", "ip")
+        self.mtree = ttk.Treeview(mf, columns=cols, show="headings", selectmode="browse")
+        for c, t, w in zip(cols, ("Máquina", "Usuário", "Status", "Sistema", "IP local"), (200, 180, 140, 280, 130)):
+            self.mtree.heading(c, text=t, anchor="w")
+            self.mtree.column(c, width=w, anchor="w")
         self.mtree.pack(fill="both", expand=True)
         self.mtree.bind("<Double-1>", lambda e: self.connect())
+        self.mtree.bind("<Return>", lambda e: self.connect())
+        ttk.Label(mf, text="Duplo clique (ou Enter) numa máquina online para acessar.", style="CardMuted.TLabel").pack(anchor="w", pady=(8, 0))
 
-        tf = ttk.Frame(self.nb, padding=6)
+        # --- tickets ---
+        tf = ttk.Frame(self.nb, style="Card.TFrame", padding=14)
         self.nb.add(tf, text="Chamados")
-        self.only_mine = tk.BooleanVar(value=False)
-        bar = ttk.Frame(tf)
-        bar.pack(fill="x")
-        for text, fn in (("Assumir", lambda: self.ticket_update(assignedTo=admin["id"], status="em_atendimento")),
-                         ("Fechar chamado", lambda: self.ticket_update(status="fechado")),
-                         ("Reabrir", lambda: self.ticket_update(status="em_atendimento")),
-                         ("Conectar à máquina", lambda: self.connect(self.sel_ticket() and self.sel_ticket()["machineId"]))):
-            ttk.Button(bar, text=text, command=fn).pack(side="left", padx=2, pady=2)
-        ttk.Checkbutton(bar, text="Só meus", variable=self.only_mine, command=self.render).pack(side="left", padx=10)
-        cols = ("num", "titulo", "status", "usuario", "maquina", "resp")
-        self.ttree = ttk.Treeview(tf, columns=cols, show="headings", height=8)
-        for c, t, w in zip(cols, ("#", "Assunto", "Status", "Usuário", "Máquina", "Responsável"), (50, 280, 120, 150, 150, 150)):
-            self.ttree.heading(c, text=t)
-            self.ttree.column(c, width=w)
-        self.ttree.pack(fill="x")
+        pw = ttk.Panedwindow(tf, orient="horizontal")
+        pw.pack(fill="both", expand=True)
+        left = ttk.Frame(pw, style="Card.TFrame")
+        right = ttk.Frame(pw, style="Card.TFrame", padding=(14, 0, 0, 0))
+        pw.add(left, weight=2)
+        pw.add(right, weight=3)
+        lt = ttk.Frame(left, style="Card.TFrame")
+        lt.pack(fill="x", pady=(0, 10))
+        ttk.Label(lt, text="Mostrar", style="CardMuted.TLabel").pack(side="left", padx=(0, 6))
+        self.tfilter = ttk.Combobox(lt, values=tuple(TFILTERS), state="readonly", width=14)
+        self.tfilter.set("Em aberto")
+        self.tfilter.bind("<<ComboboxSelected>>", lambda e: self.render())
+        self.tfilter.pack(side="left")
+        cols = ("num", "titulo", "status")
+        self.ttree = ttk.Treeview(left, columns=cols, show="headings", selectmode="browse")
+        for c, t, w, st in zip(cols, ("#", "Assunto", "Status"), (44, 190, 130), (False, True, False)):
+            self.ttree.heading(c, text=t, anchor="w")
+            self.ttree.column(c, width=w, anchor="w", stretch=st)
+        self.ttree.pack(fill="both", expand=True)
         self.ttree.bind("<<TreeviewSelect>>", lambda e: self.show_ticket())
-        self.tbox = tk.Text(tf, state="disabled", wrap="word", height=10, relief="flat", padx=8, pady=6)
-        self.tbox.pack(fill="both", expand=True, pady=4)
-        row = ttk.Frame(tf)
-        row.pack(fill="x")
-        self.t_in = ttk.Entry(row)
-        self.t_in.pack(side="left", fill="x", expand=True)
-        self.t_in.bind("<Return>", lambda e: self.reply())
-        ttk.Button(row, text="Responder", command=self.reply).pack(side="left", padx=4)
+        self.t_title = ttk.Label(right, text="Selecione um chamado", style="H.TLabel")
+        self.t_title.pack(anchor="w")
+        self.t_meta = ttk.Label(right, text="", style="CardMuted.TLabel")
+        self.t_meta.pack(anchor="w", pady=(2, 8))
+        acts = ttk.Frame(right, style="Card.TFrame")
+        acts.pack(fill="x", pady=(0, 10))
+        ttk.Button(acts, text="Assumir", command=lambda: self.ticket_update(assignedTo=admin["id"], status="em_atendimento")).pack(side="left")
+        ttk.Button(acts, text="Acessar máquina", style="Ghost.TButton", command=lambda: self.connect(self.sel_ticket() and self.sel_ticket()["machineId"])).pack(side="left", padx=6)
+        self.btn_close = ttk.Button(acts, text="Fechar chamado", style="Ghost.TButton", command=self.toggle_ticket)
+        self.btn_close.pack(side="right")
+        self.tview = ChatView(right, "As mensagens do chamado aparecem aqui.")
+        self.tview.pack(fill="both", expand=True)
+        self.t_in = entry_row(right, self.reply, "Responder")
 
         self.link = Link(api.server, lambda: {"type": "hello", "role": "admin", "token": api.token}, self.q.put)
         self.refresh()
@@ -309,7 +381,7 @@ class App:
         try:
             self.machines, self.tickets, self.admins = self.api("/machines"), self.api("/tickets"), self.api("/admins")
         except Exception as e:
-            self.status.config(text=f"Erro ao carregar: {e}")
+            self.status.config(text=f"Erro ao carregar dados: {e}")
         self.render()
 
     def mname(self, mid):
@@ -318,20 +390,31 @@ class App:
 
     def render(self):
         sel_m, sel_t = self.mtree.selection(), self.ttree.selection()
+        q, f = self.mq.get().lower(), self.mfilter.get()
         self.mtree.delete(*self.mtree.get_children())
-        for m in sorted(self.machines, key=lambda m: not m["online"]):
-            i = m.get("info", {})
-            self.mtree.insert("", "end", iid=m["id"], values=(
-                "● Online" if m["online"] else "Offline", self.mname(m["id"]), (m.get("user") or {}).get("name", "—"),
-                i.get("os", ""), m.get("ip", ""), "em sessão" if m.get("inSession") else ""))
-        users = {m["id"]: (m.get("user") or {}).get("name", "—") for m in self.machines}
-        admins = {a["id"]: a["name"] for a in self.admins}
-        self.ttree.delete(*self.ttree.get_children())
-        for t in sorted(sorted(self.tickets, key=lambda t: t["updatedAt"], reverse=True), key=lambda t: t["status"] == "fechado"):
-            if self.only_mine.get() and t.get("assignedTo") != self.admin["id"]:
+        for m in sorted(self.machines, key=lambda m: (not m["online"], self.mname(m["id"]).lower())):
+            i, user = m.get("info", {}), (m.get("user") or {}).get("name", "—")
+            if (f == "Online" and not m["online"]) or (f == "Offline" and m["online"]):
                 continue
-            self.ttree.insert("", "end", iid=t["id"], values=(t["number"], t["title"], STATUS.get(t["status"]), users.get(t["machineId"], "—"),
-                                                               self.mname(t["machineId"]), admins.get(t.get("assignedTo"), "—")))
+            if q and not any(q in str(v).lower() for v in (self.mname(m["id"]), user, i.get("localIp"), m.get("ip"), i.get("winUser"))):
+                continue
+            st = "● Em sessão" if m.get("inSession") else "● Online" if m["online"] else "○ Offline"
+            self.mtree.insert("", "end", iid=m["id"], values=(self.mname(m["id"]), user, st, i.get("os", ""), i.get("localIp", "")),
+                              tags=() if m["online"] else ("off",))
+        stripe(self.mtree)
+        online = sum(m["online"] for m in self.machines)
+        self.nb.tab(0, text=f"Máquinas  {online}/{len(self.machines)}")
+
+        admins = {a["id"]: a["name"] for a in self.admins}
+        self.admin_names = admins
+        flt = TFILTERS[self.tfilter.get()]
+        self.ttree.delete(*self.ttree.get_children())
+        for t in sorted(self.tickets, key=lambda t: t["updatedAt"], reverse=True):
+            if flt(t, self.admin["id"]):
+                self.ttree.insert("", "end", iid=t["id"], values=(t["number"], t["title"], STATUS.get(t["status"])), tags=(t["status"],))
+        stripe(self.ttree)
+        n_open = sum(t["status"] == "aberto" for t in self.tickets)
+        self.nb.tab(1, text=f"Chamados  {n_open} aguardando" if n_open else "Chamados")
         for tree, sel in ((self.mtree, sel_m), (self.ttree, sel_t)):
             keep = [s for s in sel if tree.exists(s)]
             if keep:
@@ -350,21 +433,21 @@ class App:
     def connect(self, mid=None):
         mid = mid or self.sel_machine()
         if not mid:
-            return
+            return self.status.config(text="Selecione uma máquina.")
         if mid in self.viewers:
             return self.viewers[mid].win.lift()
         self.viewers[mid] = Viewer(self, mid)
 
     def open_chat(self, mid):
         if not mid:
-            return
+            return self.status.config(text="Selecione uma máquina.")
         if mid in self.chats:
             return self.chats[mid].win.lift()
         self.chats[mid] = ChatWin(self, mid)
 
     def send_file(self, mid):
         if not mid:
-            return
+            return self.status.config(text="Selecione uma máquina.")
         path = filedialog.askopenfilename(title="Arquivo para enviar")
         if not path:
             return
@@ -373,26 +456,40 @@ class App:
         with open(path, "rb") as f:
             data = base64.b64encode(f.read()).decode()
         ok = self.link.send({"type": "file", "machineId": mid, "name": os.path.basename(path), "data": data})
-        messagebox.showinfo("Arquivo", "Enviado para Downloads\\RemoteSup do usuário." if ok else "Sem conexão com o servidor.")
+        self.status.config(text=f"{os.path.basename(path)} enviado para Downloads\\UpDownSuporte de {self.mname(mid)}." if ok else "Sem conexão com o servidor.")
 
     def ticket_update(self, **body):
         t = self.sel_ticket()
-        if t:
-            try:
-                self.api(f"/tickets/{t['id']}", "PUT", body)
-            except Exception as e:
-                messagebox.showerror("Chamado", str(e))
-            self.refresh()
+        if not t:
+            return self.status.config(text="Selecione um chamado.")
+        try:
+            self.api(f"/tickets/{t['id']}", "PUT", body)
+        except Exception as e:
+            messagebox.showerror("Chamado", str(e))
+        self.refresh()
+
+    def toggle_ticket(self):
+        t = self.sel_ticket()
+        self.ticket_update(status="em_atendimento" if t and t["status"] == "fechado" else "fechado")
 
     def show_ticket(self):
         t = self.sel_ticket()
-        self.tbox.config(state="normal")
-        self.tbox.delete("1.0", "end")
         if t:
-            for m in t["messages"]:
-                self.tbox.insert("end", f"{m['from']} ({m['at'][:16].replace('T', ' ')}):\n{m['text']}\n\n")
-            self.tbox.see("end")
-        self.tbox.config(state="disabled")
+            user = next(((m.get("user") or {}).get("name") for m in self.machines if m["id"] == t["machineId"]), None) or "—"
+            self.t_title.config(text=f"#{t['number']}  {t['title']}")
+            self.t_meta.config(text=f"{STATUS.get(t['status'])} · {user} · {self.mname(t['machineId'])} · responsável: "
+                                    f"{self.admin_names.get(t.get('assignedTo'), 'ninguém')}")
+            self.btn_close.config(text="Reabrir" if t["status"] == "fechado" else "Fechar chamado")
+        else:
+            self.t_title.config(text="Selecione um chamado")
+            self.t_meta.config(text="")
+        shown = (t["id"], len(t["messages"])) if t else None
+        if shown == self._shown:
+            return  # nothing new; keep the scroll position
+        self._shown = shown
+        self.tview.clear()
+        for m in t["messages"] if t else []:
+            self.tview.add(m["from"], m["text"], when(m.get("at")), "me" if m["side"] == "admin" else "them")
 
     def reply(self):
         t, text = self.sel_ticket(), self.t_in.get().strip()
@@ -423,11 +520,11 @@ class App:
     def handle(self, m):
         t = m.get("type")
         if t == "_connected":
-            self.status.config(text="Conectado ao servidor")
+            self.pill.set("Conectado", "ok")
             for v in self.viewers.values():  # resume remote sessions after our own link dropped
                 v.start()
         elif t == "_disconnected":
-            self.status.config(text="Sem conexão — tentando novamente…")
+            self.pill.set("Sem conexão", "bad")
         elif t == "update":
             threading.Thread(target=self.auto_update, args=(m["sha256"],), daemon=True).start()
         elif t == "_updated":
