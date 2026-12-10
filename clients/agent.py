@@ -20,7 +20,7 @@ import psutil
 import pyautogui
 from PIL import Image
 
-from common import Link, app_dir, brand, data_dir, load_json, save_json
+from common import Link, app_dir, brand, data_dir, load_json, save_json, update_exe
 
 pyautogui.FAILSAFE = False  # admin's mouse in a corner must not abort input
 pyautogui.PAUSE = 0
@@ -35,6 +35,7 @@ os.makedirs(STATE_DIR, exist_ok=True)
 STATE_FILE = os.path.join(STATE_DIR, "agent.json")
 state = load_json(STATE_FILE, {})
 ui = queue.Queue()  # messages for the Tk thread
+WHOAMI = 77
 
 
 def local_ip():
@@ -142,9 +143,30 @@ def on_message(m):
             save_json(STATE_FILE, state)
         elif t == "_disconnected":
             streamer.active = False
+        elif t == "update":
+            pending_update["sha"] = m["sha256"]  # a newer publish while waiting replaces the older one
+            if not pending_update["running"]:
+                pending_update["running"] = True
+                threading.Thread(target=auto_update, daemon=True).start()
     except Exception as e:
         print("erro:", e)
     ui.put(m)
+
+
+pending_update = {"sha": None, "running": False}
+
+
+def auto_update():
+    """Install the build published in the panel, once no remote session is running."""
+    try:
+        while streamer.active:
+            time.sleep(30)  # never cut an ongoing remote session
+        if update_exe(CFG["server"], "agent", pending_update["sha"], WHOAMI) and WIN:
+            winservice.restart()
+    except Exception as e:
+        print("atualização:", e)
+    finally:
+        pending_update["running"] = False
 
 
 def hello():
@@ -317,6 +339,8 @@ class App:
 
 if __name__ == "__main__":
     arg = sys.argv[1] if len(sys.argv) > 1 else ""
+    if arg == "--whoami":  # auto-update checks a downloaded build is really this app before installing it
+        sys.exit(WHOAMI)
     if WIN and arg == "--service":
         winservice.run_service()
         sys.exit()

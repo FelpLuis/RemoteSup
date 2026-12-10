@@ -24,8 +24,8 @@
   th, td { text-align:left; padding:8px; border-bottom:1px solid var(--line); vertical-align:top; }
   th { color:var(--mut); font-weight:600; font-size:12px; text-transform:uppercase; }
   input, select, textarea { font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:6px; }
-  button.b { font:inherit; padding:6px 12px; border-radius:6px; border:1px solid var(--line); background:#fff; cursor:pointer; }
-  button.p { background:var(--pri); color:#fff; border-color:var(--pri); }
+  button.b, label.b { display:inline-block; font:inherit; padding:6px 12px; border-radius:6px; border:1px solid var(--line); background:#fff; cursor:pointer; }
+  button.p, label.p { background:var(--pri); color:#fff; border-color:var(--pri); }
   button.d { color:var(--bad); }
   .dot { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:6px; background:#9ca3af; }
   .dot.on { background:var(--ok); }
@@ -55,8 +55,21 @@ const LOGO = '<div class="logo"><img src="/favicon.svg" alt=""><span><span class
 const STATUS = { aberto: 'Aberto', em_atendimento: 'Em atendimento', fechado: 'Fechado' };
 // "manter conectado" keeps the login in localStorage; otherwise it dies with the tab
 let token = localStorage.token || sessionStorage.token, me = JSON.parse(localStorage.me || sessionStorage.me || 'null'), tab = 'machines', selTicket = null, selMachine = null;
-let data = { machines: [], users: [], tickets: [], admins: [] };
+let data = { machines: [], users: [], tickets: [], admins: [], updates: {} };
 
+const APPNAME = { agent: 'UpDownSuporte.exe (máquinas)', admin: 'UpDownSuporteAdmin.exe (técnicos)' };
+async function publish(input) {
+  const f = input.files[0];
+  input.value = '';
+  if (!f) return;
+  const app = /admin/i.test(f.name) ? 'admin' : 'agent';
+  if (!confirm(`Publicar "${f.name}" como nova versão de ${APPNAME[app]}?\n\nTodos os apps conectados se atualizam sozinhos (as máquinas esperam o fim do acesso remoto em andamento).`)) return;
+  const r = await fetch('/api/updates/' + app, { method: 'PUT', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/octet-stream' }, body: f });
+  const j = await r.json();
+  if (!r.ok) return alert(j.error || 'Erro');
+  alert('Publicado. Os apps estão se atualizando.');
+  load();
+}
 async function agentConfig() {
   const cfg = await api('/agent-config');
   const a = Object.assign(document.createElement('a'), { download: 'config.json', href: URL.createObjectURL(new Blob([JSON.stringify(cfg, null, 2)], { type: 'application/json' })) });
@@ -75,7 +88,7 @@ function logout(server = true) {
 }
 
 async function load() {
-  [data.machines, data.users, data.tickets, data.admins] = await Promise.all(['/machines', '/users', '/tickets', '/admins'].map(p => api(p)));
+  [data.machines, data.users, data.tickets, data.admins, data.updates] = await Promise.all(['/machines', '/users', '/tickets', '/admins', '/updates'].map(p => api(p)));
   render();
 }
 
@@ -112,7 +125,9 @@ const gb = b => b ? (b / 1024 ** 3).toFixed(1) + ' GB' : '';
 const views = {
   machines: () => `
     <div class="card"><h3>Máquinas (${data.machines.filter(m => m.online).length} online / ${data.machines.length})</h3>
-    <p><button onclick="agentConfig()">Baixar config.json dos apps</button> <span class="mut">coloque ao lado do UpDownSuporte.exe e do UpDownSuporteAdmin.exe (já leva o certificado e a chave de registro)</span></p>
+    <p><button class="b" onclick="agentConfig()">Baixar config.json dos apps</button> <span class="mut">coloque ao lado do UpDownSuporte.exe e do UpDownSuporteAdmin.exe (já leva o certificado e a chave de registro)</span></p>
+    <p><label class="b p">Publicar nova versão (.exe) <input type="file" accept=".exe" hidden onchange="publish(this)"></label>
+      <span class="mut">${Object.entries(APPNAME).map(([k, n]) => `${n}: ${data.updates[k] ? 'publicado ' + fmt(data.updates[k].at) + ' · ' + data.updates[k].sha256.slice(0, 8) : 'nenhuma versão publicada'}`).join(' · ')}</span></p>
     <p class="mut">"Direcionar" abre a máquina no app do administrador escolhido (precisa estar com o app aberto — marcado com ●).</p>
     <table><tr><th>Máquina</th><th>Sistema / Hardware</th><th>Rede</th><th>Usuário vinculado</th><th>Ações</th></tr>
     ${data.machines.map(m => `<tr>

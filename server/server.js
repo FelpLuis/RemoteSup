@@ -18,6 +18,16 @@ const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || cfg.adminPassword;
 const TLS_CERT = path.join(__dirname, 'tls', 'cert.pem'), TLS_KEY = path.join(__dirname, 'tls', 'key.pem');
 const TLS = fs.existsSync(TLS_CERT) && fs.existsSync(TLS_KEY);
 const DAY = 864e5;
+// app builds published from the panel; clients compare the sha256 with their own exe and replace themselves
+const UPD_DIR = process.env.UPD_DIR || path.join(__dirname, 'updates');
+const APPS = ['agent', 'admin'];
+const sha256 = buf => crypto.createHash('sha256').update(buf).digest('hex');
+const updates = {};
+fs.mkdirSync(UPD_DIR, { recursive: true });
+for (const a of APPS) {
+  const f = path.join(UPD_DIR, a + '.exe');
+  if (fs.existsSync(f)) updates[a] = { sha256: sha256(fs.readFileSync(f)), size: fs.statSync(f).size, at: fs.statSync(f).mtimeMs };
+}
 
 // ---------- persistence ----------
 // shortcut: whole DB in one JSON file rewritten on each change; move to SQLite/Postgres past a few hundred machines.
@@ -92,6 +102,10 @@ const app = express();
 app.use(express.json({ limit: '1mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
+app.get('/updates/:app', (req, res) => {
+  if (!updates[req.params.app]) return res.status(404).end();
+  res.sendFile(path.join(UPD_DIR, req.params.app + '.exe'));
+});
 app.post('/api/login', (req, res) => {
   const a = db.admins.find(x => x.username === req.body.username);
   if (!a || !checkPass(String(req.body.password || ''), a.pass)) return res.status(401).json({ error: 'Usuário ou senha inválidos' });
@@ -117,6 +131,19 @@ app.post('/api/logout', (req, res) => {
   delete db.sessions[req.token];
   save();
   res.json({ ok: true });
+});
+app.get('/api/updates', (req, res) => res.json(updates));
+app.put('/api/updates/:app', express.raw({ type: '*/*', limit: '300mb' }), (req, res) => {
+  const app_ = req.params.app, buf = req.body;
+  if (!APPS.includes(app_)) return res.status(404).json({ error: 'App desconhecido' });
+  if (!Buffer.isBuffer(buf) || buf.subarray(0, 2).toString() !== 'MZ') return res.status(400).json({ error: 'Envie o arquivo .exe' });
+  const f = path.join(UPD_DIR, app_ + '.exe');
+  fs.writeFileSync(f + '.tmp', buf);
+  fs.renameSync(f + '.tmp', f);  // a client downloading meanwhile keeps reading the old file
+  updates[app_] = { sha256: sha256(buf), size: buf.length, at: now() };
+  const msg = { type: 'update', sha256: updates[app_].sha256 };
+  (app_ === 'agent' ? [...agents.values()] : [...adminSockets]).forEach(ws => send(ws, msg));
+  res.json(updates[app_]);
 });
 // ready-made config.json for the Windows apps: server address, enroll key and the pinned certificate
 app.get('/api/agent-config', (req, res) => {
@@ -287,7 +314,9 @@ function hello(ws, msg, ip) {
     if (!adminId) return send(ws, { type: 'error', error: 'Token inválido' }) || ws.close();
     Object.assign(ws, { role: 'admin', adminId });
     adminSockets.add(ws);
-    return send(ws, { type: 'welcome' });
+    send(ws, { type: 'welcome' });
+    if (updates.admin) send(ws, { type: 'update', sha256: updates.admin.sha256 });
+    return;
   }
   if (msg.role === 'agent') {
     let m = msg.token && db.machines.find(x => x.token === msg.token);
@@ -302,6 +331,7 @@ function hello(ws, msg, ip) {
     Object.assign(ws, { role: 'agent', machineId: m.id });
     agents.set(m.id, ws);
     send(ws, { type: 'welcome', machineId: m.id, token: m.token, chat: db.chats[m.id] || [] });
+    if (updates.agent) send(ws, { type: 'update', sha256: updates.agent.sha256 });
     pushAgentState(m.id);
     notifyAdmins();
   }

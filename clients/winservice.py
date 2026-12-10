@@ -124,6 +124,11 @@ def install():
         win32api.Sleep(1000)
 
 
+def restart():
+    """Restart the service from a detached cmd, so the new exe runs (the service kills this session app while stopping)."""
+    subprocess.Popen(f"cmd /c net stop {NAME} & net start {NAME}", creationflags=0x00000008 | 0x00000200)  # DETACHED_PROCESS | NEW_PROCESS_GROUP
+
+
 def is_running():
     return "RUNNING" in sc("query", NAME).stdout
 
