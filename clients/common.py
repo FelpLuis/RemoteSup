@@ -1,0 +1,112 @@
+"""Shared by the agent and the admin app: config paths and a self-reconnecting WebSocket link."""
+import json
+import os
+import sys
+import threading
+import time
+
+import websocket  # websocket-client
+
+
+def app_dir():
+    return os.path.dirname(sys.executable if getattr(sys, "frozen", False) else os.path.abspath(__file__))
+
+
+def data_dir():
+    d = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "RemoteSup")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def load_json(path, default):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def save_json(path, obj):
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(obj, f, indent=1)
+
+
+def ws_url(server):
+    return server.rstrip("/").replace("https://", "wss://").replace("http://", "ws://") + "/ws"
+
+
+class Link:
+    """Keeps one WebSocket to the server open (reconnecting every 3s). on_message runs on the link thread."""
+
+    def __init__(self, server, hello, on_message):
+        self.url, self.hello, self.on_message = ws_url(server), hello, on_message
+        self.ws = None
+        self.lock = threading.Lock()
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self):
+        while True:
+            try:
+                ws = websocket.create_connection(self.url, timeout=10)
+                ws.settimeout(None)
+                ws.send(json.dumps(self.hello()))
+                self.ws = ws
+                self.on_message({"type": "_connected"})
+                while True:
+                    self.on_message(json.loads(ws.recv()))
+            except Exception as e:  # any failure -> drop socket and retry
+                self.ws = None
+                self.on_message({"type": "_disconnected", "error": str(e)})
+                time.sleep(3)
+
+    def send(self, msg):
+        ws = self.ws
+        if not ws:
+            return False
+        try:
+            with self.lock:  # frames and UI messages are sent from different threads
+                ws.send(json.dumps(msg))
+            return True
+        except Exception:
+            return False
+
+
+# ---------------- UpDown visual identity ----------------
+NAVY, DEEP, BLUE, CYAN, LILAC, BG = "#1b0688", "#01017a", "#2100cf", "#00bff2", "#c16ffd", "#f5f4fb"
+
+
+def asset(name):
+    # PyInstaller --onefile unpacks --add-data files under sys._MEIPASS
+    return os.path.join(getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__))), "assets", name)
+
+
+def brand(root, subtitle):
+    """Icon, ttk colors and the 'updown' header bar for a Tk root window."""
+    import tkinter as tk
+    from tkinter import ttk
+
+    try:
+        root.winfo_toplevel().iconphoto(True, tk.PhotoImage(file=asset("icon.png")))
+    except tk.TclError:
+        pass  # icon is cosmetic; never block startup on it
+    root.configure(bg=BG)
+    st = ttk.Style(root)
+    st.theme_use("clam")
+    st.configure(".", background=BG, foreground="#120b3d", fieldbackground="white", font=("Segoe UI", 10))
+    st.configure("TButton", background=BLUE, foreground="white", borderwidth=0, padding=(10, 5))
+    st.map("TButton", background=[("active", NAVY), ("pressed", DEEP)])
+    st.configure("TNotebook", background=BG, borderwidth=0)
+    st.configure("TNotebook.Tab", background="#e4e1f2", foreground=NAVY, padding=(14, 6))
+    st.map("TNotebook.Tab", background=[("selected", NAVY)], foreground=[("selected", "white")])
+    st.configure("Treeview", rowheight=26)
+    st.configure("Treeview.Heading", background=NAVY, foreground="white", relief="flat")
+    st.map("Treeview", background=[("selected", BLUE)])
+    st.configure("TCheckbutton", background=BG)
+
+    bar = tk.Frame(root, bg=NAVY, height=48)
+    bar.pack(fill="x", side="top")
+    font = ("Segoe UI", 18, "bold")
+    tk.Label(bar, text="up", fg=CYAN, bg=NAVY, font=font, padx=0, bd=0).pack(side="left", padx=(14, 0), pady=6)
+    tk.Label(bar, text="down", fg="white", bg=NAVY, font=font, padx=0, bd=0).pack(side="left")
+    tk.Label(bar, text=subtitle, fg=LILAC, bg=NAVY, font=("Segoe UI", 10)).pack(side="left", padx=8, pady=(10, 0))
+    return bar
