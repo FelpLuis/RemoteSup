@@ -103,7 +103,11 @@ def login_dialog(root):
             r = api("/login", "POST", {"username": vals["username"].get(), "password": vals["password"].get(), "remember": keep.get()})
         except Exception as e:
             btn.config(text="Entrar", state="normal")
-            return err.config(text=str(getattr(e, "reason", e)) if not isinstance(e, RuntimeError) else str(e))
+            msg = str(getattr(e, "reason", e)) if not isinstance(e, RuntimeError) else str(e)
+            if "CERTIFICATE_VERIFY_FAILED" in msg:
+                msg = ("O certificado do servidor não confere com o config.json desta pasta. Baixe o config.json "
+                       "novo no painel (Implantação) e coloque ao lado do app (apague server.cer antigo, se houver).")
+            return err.config(text=msg)
         api.token = r["token"]
         save_json(PREFS, {"server": api.server, "username": vals["username"].get(), "token": api.token if keep.get() else None})
         result.update(api=api, admin=r["admin"])

@@ -89,15 +89,31 @@ fi
 
 HOST=$(node -p "require('./config.json').publicHost || ''")
 PORT=$(node -p "require('./config.json').port || 48080")
-if [ -n "$HOST" ] && [ ! -f tls/cert.pem ]; then
-  # self-signed cert for the public IP; apps trust it through the config.json the panel hands out
+san() { [[ $1 =~ ^[0-9.]+$ ]] && echo "IP:$1" || echo "DNS:$1"; }
+if [ -n "$HOST" ]; then
+  # tls/ca.pem = self-signed root the apps pin (config.json "cert"); tls/cert.pem = server cert it signs
   mkdir -p tls
-  if [[ $HOST =~ ^[0-9.]+$ ]]; then SAN="IP:$HOST"; else SAN="DNS:$HOST"; fi
-  openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=UpDown Suporte" \
-    -addext "subjectAltName=$SAN" -keyout tls/key.pem -out tls/cert.pem 2>/dev/null
-  chmod 600 tls/key.pem
+  if [ ! -f tls/ca.pem ] && [ -f tls/cert.pem ]; then
+    # older installs pinned the server cert itself: it becomes the root, so installed apps keep trusting it
+    mv tls/cert.pem tls/ca.pem; mv tls/key.pem tls/ca.key
+  fi
+  if [ ! -f tls/ca.pem ]; then
+    openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=UpDown Suporte" \
+      -keyout tls/ca.key -out tls/ca.pem 2>/dev/null
+  fi
+  # names the server cert must cover: publicHost plus every name the root already had (old IP config.json files)
+  NAMES=$( (openssl x509 -in tls/ca.pem -noout -ext subjectAltName 2>/dev/null | tail -n +2 | tr ',' '\n' \
+    | sed 's/^ *//; s/IP Address:/IP:/'; san "$HOST") | grep -E '^(IP|DNS):' | sort -u | paste -sd, -)
+  if ! openssl x509 -in tls/cert.pem -noout -ext subjectAltName 2>/dev/null | grep -qF "$HOST"; then
+    openssl req -new -newkey rsa:2048 -nodes -subj "/CN=$HOST" -keyout tls/key.pem -out tls/cert.csr 2>/dev/null
+    openssl x509 -req -in tls/cert.csr -CA tls/ca.pem -CAkey tls/ca.key -CAcreateserial -days 3650 \
+      -extfile <(echo "subjectAltName=$NAMES") -out tls/cert.pem 2>/dev/null
+    cat tls/ca.pem >> tls/cert.pem; rm -f tls/cert.csr
+    echo ">> Certificado HTTPS emitido para: $NAMES"
+  fi
+  chmod 600 tls/key.pem tls/ca.key
 fi
-[ -f tls/cert.pem ] && cp tls/cert.pem public/server.cer
+[ -f tls/ca.pem ] && cp tls/ca.pem public/server.cer
 
 id updown >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin updown
 chown -R updown "$DIR"
