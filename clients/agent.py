@@ -205,7 +205,7 @@ class App:
         nb.add(home, text="Início")
         self.hello = ttk.Label(home, text="Olá!", style="Title.TLabel")
         self.hello.pack(anchor="w")
-        ttk.Label(home, text="Este computador conta com o suporte remoto da UpDown. Fale com a equipe pelo chat\n"
+        ttk.Label(home, text="Este computador conta com suporte remoto. Fale com a equipe pelo chat\n"
                              "ou abra um chamado — você será avisado quando responderem.", style="CardMuted.TLabel", font=("Segoe UI", 10)).pack(anchor="w", pady=(4, 18))
         acts = ttk.Frame(home, style="Card.TFrame")
         acts.pack(anchor="w", pady=(0, 22))

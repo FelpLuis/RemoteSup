@@ -203,9 +203,11 @@ def brand(root, subtitle):
     bar = tk.Frame(root, bg=NAVY, height=54)
     bar.pack(fill="x", side="top")
     bar.pack_propagate(False)
-    font = (FONT, 18, "bold")
-    tk.Label(bar, text="up", fg=CYAN, bg=NAVY, font=font, padx=0, bd=0).pack(side="left", padx=(16, 0))
-    tk.Label(bar, text="down", fg="white", bg=NAVY, font=font, padx=0, bd=0).pack(side="left")
+    try:
+        bar.logo = tk.PhotoImage(file=asset("logo.png"))  # keep a reference or Tk drops the image
+        tk.Label(bar, image=bar.logo, bg=NAVY, bd=0).pack(side="left", padx=(14, 0))
+    except tk.TclError:
+        tk.Label(bar, text="updown", fg="white", bg=NAVY, font=(FONT, 18, "bold")).pack(side="left", padx=(16, 0))
     tk.Label(bar, text=subtitle.upper(), fg=LILAC, bg=NAVY, font=(FONT, 8, "bold")).pack(side="left", padx=10, pady=(8, 0))
     return bar
 

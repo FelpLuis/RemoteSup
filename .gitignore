@@ -1,5 +1,6 @@
 node_modules/
 data.json*
+chamados.db*
 server/config.json
 server/tls/
 server/public/server.cer

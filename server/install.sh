@@ -12,7 +12,7 @@ if command -v pct >/dev/null; then
   pct status "$CT" | grep -q running || pct start "$CT"
   DEST=/opt/updown-suporte
   # secrets/data live only in the CT: never copied over it
-  tar -C "$DIR" -cz --exclude=node_modules --exclude=config.json --exclude=tls --exclude='data.json*' . \
+  tar -C "$DIR" -cz --exclude=node_modules --exclude=config.json --exclude=tls --exclude='data.json*' --exclude='chamados.db*' --exclude=updates . \
     | pct exec "$CT" -- bash -c "mkdir -p $DEST && tar -xz -C $DEST"
   pct exec "$CT" -- bash "$DEST/install.sh"
 
@@ -65,12 +65,12 @@ DEST=/opt/updown-suporte
 if [ "$DIR" != "$DEST" ]; then
   [ -n "${1:-}" ] && echo ">> Aviso: comando 'pct' não encontrado — esta máquina não é o host Proxmox; instalando aqui mesmo, sem redirecionamento de porta."
   mkdir -p "$DEST"
-  tar -C "$DIR" -c --exclude=node_modules --exclude=config.json --exclude=tls --exclude='data.json*' . | tar -x -C "$DEST"
-  for f in config.json tls data.json; do [ -e "$DIR/$f" ] && [ ! -e "$DEST/$f" ] && cp -a "$DIR/$f" "$DEST/"; done
+  tar -C "$DIR" -c --exclude=node_modules --exclude=config.json --exclude=tls --exclude='data.json*' --exclude='chamados.db*' --exclude=updates . | tar -x -C "$DEST"
+  for f in config.json tls data.json chamados.db updates; do [ -e "$DIR/$f" ] && [ ! -e "$DEST/$f" ] && cp -a "$DIR/$f" "$DEST/"; done
   exec bash "$DEST/install.sh"
 fi
 
-if ! command -v node >/dev/null || [ "$(node -p 'process.versions.node.split(".")[0]')" -lt 18 ]; then
+if ! command -v node >/dev/null || ! node -e 'require("node:sqlite")' 2>/dev/null; then  # needs Node 22.13+ (built-in SQLite)
   apt-get update -q && apt-get install -y -q curl ca-certificates
   curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
   apt-get install -y -q nodejs

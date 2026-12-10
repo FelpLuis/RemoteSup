@@ -84,6 +84,21 @@ test('fluxo completo', async () => {
   const st = await agent.next(m => m.type === 'state' && m.tickets[0]?.messages.length === 2);
   assert.strictEqual(st.tickets[0].status, 'em_atendimento');
 
+  // tickets go to the SQLite database and feed the reports
+  await api(`/tickets/${t.id}`, 'PUT', { status: 'fechado', assignedTo: login.admin.id });
+  const rep = await api('/reports');
+  assert.deepStrictEqual([rep.summary.total, rep.summary.closed, rep.byTech[0].name, rep.byUser[0].name], [1, 1, 'Administrador', maria.name]);
+  assert.ok(rep.summary.firstResponseMin >= 0 && rep.summary.resolutionMin >= 0);
+  assert.strictEqual((await api('/reports?from=2000-01-01&to=2000-01-31')).summary.total, 0);
+  const csv = await (await fetch(base + '/api/reports/chamados.csv', { headers: { Authorization: 'Bearer ' + login.token } })).text();
+  assert.match(csv.split('\r\n')[1], /^1;Impressora;fechado;/);
+  const { DatabaseSync } = require('node:sqlite');
+  const rows = new DatabaseSync(path.join(path.dirname(process.env.DATA_FILE), 'chamados.db')).prepare('SELECT COUNT(*) n FROM messages').get();
+  assert.strictEqual(rows.n, 2);
+  assert.ok(!('tickets' in JSON.parse(fs.readFileSync(process.env.DATA_FILE, 'utf8'))));
+  await api(`/tickets/${t.id}`, 'PUT', { status: 'em_atendimento' });
+  assert.strictEqual((await api('/tickets'))[0].closedAt, null);
+
   // chat both ways
   agent.json({ type: 'chat', text: 'oi' });
   assert.strictEqual((await admin.next(m => m.type === 'chat')).text, 'oi');
