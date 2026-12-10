@@ -9,6 +9,7 @@ const WebSocket = require('ws');
 process.env.PORT = 18089;
 process.env.DATA_FILE = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'rs-')), 'data.json');
 process.env.ENROLL_KEY = 'k';
+process.env.UPD_DIR = path.join(path.dirname(process.env.DATA_FILE), 'updates');
 const server = require('./server');
 const base = 'http://localhost:18089';
 
@@ -50,6 +51,17 @@ test('fluxo completo', async () => {
 
   const agent = client({ type: 'hello', role: 'agent', enrollKey: 'k', info: { hostname: 'PC-01' } });
   const welcome = await agent.next(m => m.type === 'welcome');
+
+  // publishing a build from the panel reaches connected agents at once and is served for download
+  const put = (app, body) => fetch(base + '/api/updates/' + app, { method: 'PUT', headers: { Authorization: 'Bearer ' + login.token, 'Content-Type': 'application/octet-stream' }, body });
+  assert.strictEqual((await put('agent', 'not an exe')).status, 400);
+  assert.strictEqual((await put('outro', 'MZ')).status, 404);
+  assert.strictEqual((await fetch(base + '/api/updates/agent', { method: 'PUT', body: 'MZ' })).status, 401);
+  const pub = await (await put('agent', 'MZ build 2')).json();
+  assert.strictEqual((await agent.next(m => m.type === 'update')).sha256, pub.sha256);
+  assert.strictEqual(await (await fetch(base + '/updates/agent')).text(), 'MZ build 2');
+  assert.strictEqual((await fetch(base + '/updates/admin')).status, 404);
+  assert.strictEqual((await api('/updates')).agent.sha256, pub.sha256);
   const mid = welcome.machineId;
 
   await api('/users', 'POST', { name: 'Maria' });
@@ -99,6 +111,7 @@ test('fluxo completo', async () => {
   agent.close();
   const again = client({ type: 'hello', role: 'agent', token: welcome.token });
   assert.strictEqual((await again.next(m => m.type === 'welcome')).machineId, mid);
+  assert.ok((await again.next(m => m.type === 'update')).sha256);  // machines offline at publish time get it on connect
 
   // "manter conectado" token outlives a normal one; logout revokes it
   const kept = await (await fetch(base + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'admin', password: 'admin', remember: true }) })).json();

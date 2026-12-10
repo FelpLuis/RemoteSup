@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import tkinter as tk
 import urllib.error
@@ -16,9 +17,10 @@ from tkinter import filedialog, messagebox, ttk
 
 from PIL import Image, ImageTk
 
-from common import BG, CYAN, NAVY, Link, app_dir, brand, data_dir, load_json, pinned_cert, save_json, ssl_context
+from common import BG, CYAN, NAVY, Link, app_dir, brand, data_dir, load_json, pinned_cert, save_json, ssl_context, update_exe
 
 PREFS = os.path.join(data_dir(), "admin.json")
+WHOAMI = 78
 STATUS = {"aberto": "Aberto", "em_atendimento": "Em atendimento", "fechado": "Fechado"}
 MAX_FILE = 50 * 1024 * 1024  # server accepts 60 MB per message; base64 adds ~33%
 
@@ -411,6 +413,13 @@ class App:
                 self.viewers[mid].frame(data)
         self.root.after(30, self.pump)
 
+    def auto_update(self, sha):
+        try:
+            if update_exe(self.api.server, "admin", sha, WHOAMI):
+                self.q.put({"type": "_updated"})
+        except Exception as e:  # e.g. no write permission in Program Files
+            self.q.put({"type": "_update_failed", "error": str(e)})
+
     def handle(self, m):
         t = m.get("type")
         if t == "_connected":
@@ -419,6 +428,14 @@ class App:
                 v.start()
         elif t == "_disconnected":
             self.status.config(text="Sem conexão — tentando novamente…")
+        elif t == "update":
+            threading.Thread(target=self.auto_update, args=(m["sha256"],), daemon=True).start()
+        elif t == "_updated":
+            if messagebox.askyesno("Atualização", "Nova versão do app instalada.\n\nReiniciar agora? (acessos remotos abertos serão fechados)"):
+                subprocess.Popen([sys.executable])
+                self.root.destroy()
+        elif t == "_update_failed":
+            self.status.config(text="Falha ao atualizar o app: " + m["error"])
         elif t == "error":
             messagebox.showerror("Servidor", m.get("error", "") + "\nFaça login novamente.")
             self.root.destroy()
@@ -452,6 +469,8 @@ class App:
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--whoami"]:  # auto-update checks a downloaded build is really this app before installing it
+        sys.exit(WHOAMI)
     root = tk.Tk()
     root.withdraw()
     r = login_dialog(root)

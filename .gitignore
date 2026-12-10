@@ -4,3 +4,4 @@ server/config.json
 server/tls/
 server/public/server.cer
 __pycache__/
+server/updates/

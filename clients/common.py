@@ -1,10 +1,14 @@
 """Shared by the agent and the admin app: config paths and a self-reconnecting WebSocket link."""
+import glob
+import hashlib
 import json
 import os
 import ssl
 import sys
 import threading
+import subprocess
 import time
+import urllib.request
 
 import websocket  # websocket-client
 
@@ -52,6 +56,48 @@ def ssl_context():
     ctx = ssl.create_default_context(cadata=data.decode() if data.lstrip().startswith(b"-----") else data)
     ctx.verify_flags &= ~getattr(ssl, "VERIFY_X509_STRICT", 0)  # pinned self-signed cert; strict CA checks add nothing
     return ctx
+
+
+_own_sha = None
+
+
+def update_exe(server, app, sha, whoami):
+    """Swap the running exe for the server's build `sha`. Returns True once the new exe is in place (restart to use it).
+    The download is checked against the sha and must answer `--whoami` with the right code, so a wrong or broken
+    upload is never installed."""
+    global _own_sha
+    exe = sys.executable
+    if not getattr(sys, "frozen", False) or not sha:
+        return False
+    for old in glob.glob(exe + "*.old"):  # leftovers of earlier updates, free once that process is gone
+        try:
+            os.remove(old)
+        except OSError:
+            pass
+    if _own_sha is None:
+        with open(exe, "rb") as f:
+            _own_sha = hashlib.sha256(f.read()).hexdigest()
+    if _own_sha == sha:
+        return False
+    data = urllib.request.urlopen(f"{server.rstrip('/')}/updates/{app}", context=ssl_context(), timeout=300).read()
+    if hashlib.sha256(data).hexdigest() != sha:
+        raise ValueError("download não confere com a versão publicada")
+    new = exe + ".new.exe"
+    with open(new, "wb") as f:
+        f.write(data)
+    os.chmod(new, 0o755)
+    try:
+        ok = subprocess.run([new, "--whoami"], timeout=120, creationflags=0x08000000 if os.name == "nt" else 0).returncode == whoami
+    except (OSError, subprocess.SubprocessError):  # not runnable at all
+        ok = False
+    if not ok:
+        os.remove(new)
+        _own_sha = sha  # don't retry this build; wait for the next publish
+        raise ValueError(f"o arquivo publicado não é o app '{app}'")
+    os.replace(exe, f"{exe}.{int(time.time())}.old")  # Windows lets a running exe be renamed, not overwritten
+    os.replace(new, exe)
+    _own_sha = sha
+    return True
 
 
 def ws_url(server):

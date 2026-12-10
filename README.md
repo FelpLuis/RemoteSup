@@ -63,6 +63,20 @@ A máquina aparece no painel → **Máquinas** → escolha o **usuário vinculad
 `UpDownSuporteAdmin.exe` + o mesmo `config.json` na mesma pasta. No primeiro login ele instala o certificado do servidor
 nos certificados confiáveis do usuário do Windows (o Windows pede confirmação uma vez), e o painel passa a abrir no Edge/Chrome sem aviso.
 
+## Atualização automática dos apps
+
+Painel → **Máquinas** → **Publicar nova versão (.exe)** → escolha o `UpDownSuporte.exe` ou o `UpDownSuporteAdmin.exe` novo
+(o painel reconhece qual é pelo nome: com "Admin" = app do técnico). Na hora:
+
+- **Máquinas**: cada agente conectado baixa, confere e troca o próprio exe e reinicia o serviço. Se houver um acesso remoto
+  em andamento, espera ele terminar. Máquinas desligadas se atualizam ao voltar.
+- **App do técnico**: baixa e troca o exe e pergunta "Reiniciar agora?". Se a pasta do app não permitir gravação
+  (ex.: `Program Files` sem ser administrador), aparece o aviso na barra de status — deixe-o numa pasta do usuário.
+
+Segurança: o download só é instalado se o hash bater com o publicado **e** o exe novo responder que é o app certo
+(publicar o exe errado não quebra as máquinas — ele é recusado). Só administradores logados podem publicar.
+A primeira versão com atualização automática precisa ser instalada à mão; daí em diante, só pelo painel.
+
 ## Manter conectado
 
 - **Login** (painel e app do técnico): marcado = fica logado por 30 dias, mesmo se o servidor reiniciar; desmarcado = 12 h / até fechar a aba. "Sair" invalida o login no servidor.
