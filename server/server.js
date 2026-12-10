@@ -343,6 +343,12 @@ app.post('/api/tickets/:id/reply', (req, res) => {
   res.json({ ok: true });
 });
 
+// any unexpected failure answers JSON so the panel can show it (express would send an HTML page)
+app.use((err, req, res, next) => {
+  console.error(req.method, req.path, err);
+  res.status(err.status || 500).json({ error: `Erro no servidor: ${err.message}` });
+});
+
 // ---------- WebSocket ----------
 const server = TLS
   ? https.createServer({ cert: fs.readFileSync(TLS_CERT), key: fs.readFileSync(TLS_KEY) }, app)

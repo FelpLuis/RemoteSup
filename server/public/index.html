@@ -262,9 +262,11 @@ const ask = (title, text, ok = 'Confirmar', danger = true) => modal({ title, tex
 
 // ---------- api ----------
 async function api(path, method = 'GET', body) {
-  const r = await fetch('/api' + path, { method, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: body && JSON.stringify(body) });
+  let r;
+  try { r = await fetch('/api' + path, { method, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: body && JSON.stringify(body) }); }
+  catch (e) { if (method !== 'GET') toast('Sem conexão com o servidor', 'bad'); throw e; }
   if (r.status === 401 && path !== '/login') { logout(false); throw new Error('Sessão expirada'); }
-  const j = await r.json();
+  const j = await r.json().catch(() => ({ error: `Erro ${r.status} no servidor` })); // never fail silently on a non-JSON reply
   if (!r.ok) { toast(j.error || 'Erro', 'bad'); throw new Error(j.error); }
   return j;
 }
