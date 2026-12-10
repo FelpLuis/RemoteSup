@@ -20,8 +20,8 @@ import psutil
 import pyautogui
 from PIL import Image
 
-from common import (BAD, CARD, LINE, MUTED, ChatView, Link, StatusPill, app_dir, brand, card, data_dir, load_json, save_json,
-                    stripe, update_exe, when)
+from common import (BAD, BG, CARD, CYAN, FONT, LILAC, LINE, MUTED, SIDE, SOFT, TXT, ChatView, Link, Shell, StatusPill, app_dir,
+                    card, data_dir, entry_row, load_json, save_json, stripe, tile, update_exe, when)
 
 pyautogui.FAILSAFE = False  # admin's mouse in a corner must not abort input
 pyautogui.PAUSE = 0
@@ -179,100 +179,101 @@ class App:
     STATUS = {"aberto": "Aberto", "em_atendimento": "Em atendimento", "fechado": "Fechado"}
 
     def __init__(self, root):
-        self.root, self.tickets, self.sel, self._last, self.unread = root, [], None, [], False
+        self.root, self.tickets, self.sel, self._last = root, [], None, []
         root.title("UpDown Suporte")
-        root.geometry("660x640")
-        root.minsize(560, 520)
-        bar = brand(root, "suporte remoto")
-        self.pill = StatusPill(bar)
+        root.geometry("900x620")
+        root.minsize(520, 480)
+        sh = self.shell = Shell(root, "suporte remoto")
+        self.pill = StatusPill(sh.footer, bg=SIDE, side="left")
         self.pill.set("Conectando…", "warn")
         root.protocol("WM_DELETE_WINDOW", root.iconify)  # closing only minimizes; the agent must keep running
+        sh.on_select = lambda key: sh.badge(key, "")  # opening a page clears its unread dot
 
         # red strip while a technician is connected, with the stop button always in reach
-        self.banner = tk.Frame(root, bg=BAD)
-        self.banner_text = tk.Label(self.banner, bg=BAD, fg="white", font=("Segoe UI", 10, "bold"), anchor="w")
+        self.banner = tk.Frame(sh.top, bg=BAD)
+        self.banner_text = tk.Label(self.banner, bg=BAD, fg="white", font=(FONT, 10, "bold"), anchor="w")
         self.banner_text.pack(side="left", padx=14, pady=8, fill="x", expand=True)
-        stop = tk.Label(self.banner, text="Encerrar acesso", bg="white", fg=BAD, font=("Segoe UI", 9, "bold"), padx=10, pady=3, cursor="hand2")
+        stop = tk.Label(self.banner, text="Encerrar acesso", bg="white", fg=BAD, font=(FONT, 9, "bold"), padx=10, pady=3, cursor="hand2")
         stop.pack(side="right", padx=12)
         stop.bind("<Button-1>", lambda e: self.stop_session())
 
-        self.nb = nb = ttk.Notebook(root)
-        nb.pack(fill="both", expand=True, padx=12, pady=(10, 12))
-        nb.bind("<<NotebookTabChanged>>", lambda e: self.tab_changed())
-
         # --- Início ---
-        home = ttk.Frame(nb, style="Card.TFrame", padding=24)
-        nb.add(home, text="Início")
-        self.hello = ttk.Label(home, text="Olá!", style="Title.TLabel")
-        self.hello.pack(anchor="w")
-        ttk.Label(home, text="Este computador conta com suporte remoto. Fale com a equipe pelo chat\n"
-                             "ou abra um chamado — você será avisado quando responderem.", style="CardMuted.TLabel", font=("Segoe UI", 10)).pack(anchor="w", pady=(4, 18))
-        acts = ttk.Frame(home, style="Card.TFrame")
-        acts.pack(anchor="w", pady=(0, 22))
-        ttk.Button(acts, text="Falar com o suporte", command=lambda: nb.select(1)).pack(side="left")
-        ttk.Button(acts, text="Abrir chamado", style="Ghost.TButton", command=self.new_ticket).pack(side="left", padx=8)
-        grid = tk.Frame(home, bg=CARD)
-        grid.pack(fill="x")
-        self.vars = {}
-        for i, (key, label) in enumerate((("pc", "Computador"), ("user", "Usuário"), ("mid", "ID da máquina"), ("status", "Conexão"))):
-            cell = tk.Frame(grid, bg=CARD, highlightthickness=1, highlightbackground=LINE)
-            cell.grid(row=i // 2, column=i % 2, sticky="nsew", padx=(0, 10) if i % 2 == 0 else 0, pady=(0, 10))
-            tk.Label(cell, text=label.upper(), bg=CARD, fg=MUTED, font=("Segoe UI", 8, "bold")).pack(anchor="w", padx=12, pady=(10, 0))
+        home, _ = sh.page("home", "Início", "home", "Este computador conta com suporte remoto.")
+        sh.pages["home"]["title"] = "Olá!"
+        tiles = tk.Frame(home, bg=BG)
+        tiles.pack(fill="x")
+        self.tiles = [tile(tiles, "chat", "Falar com o suporte", "Converse agora com a equipe pelo chat.", lambda: sh.select("chat")),
+                      tile(tiles, "ticket", "Abrir chamado", "Registre um problema; você é avisado quando responderem.", self.new_ticket, LILAC)]
+        grid = tk.Frame(home, bg=BG)
+        grid.pack(fill="x", pady=(16, 0))
+        self.vars, self.cells, self.values = {}, [], []
+        for key, label in (("pc", "Computador"), ("user", "Usuário"), ("mid", "ID da máquina"), ("status", "Conexão")):
+            cell = card(grid)
+            cell.outer.pack_forget()
+            tk.Label(cell, text=label.upper(), bg=CARD, fg=MUTED, font=(FONT, 8, "bold")).pack(anchor="w", padx=14, pady=(12, 0))
             self.vars[key] = tk.StringVar(value="—")
-            tk.Label(cell, textvariable=self.vars[key], bg=CARD, font=("Segoe UI", 11), wraplength=250, justify="left").pack(anchor="w", padx=12, pady=(0, 10))
+            tk.Label(cell, textvariable=self.vars[key], bg=CARD, fg=TXT, font=(FONT, 11), anchor="w", justify="left").pack(fill="x", padx=14, pady=(2, 12))
+            self.cells.append(cell.outer)
+            self.values.append(cell.pack_slaves()[-1])
+        for i, c in enumerate(self.cells):
+            c.grid(row=i // 2, column=i % 2, sticky="nsew", padx=(0, 12) if i % 2 == 0 else 0, pady=(0, 12))
         grid.columnconfigure((0, 1), weight=1, uniform="c")
         self.vars["pc"].set(socket.gethostname())
         self.vars["mid"].set(state.get("machineId", "—"))
         self.vars["status"].set("Conectando…")
-        ttk.Label(home, text="Quando um técnico acessar este computador, uma faixa vermelha aparece no topo desta janela.\n"
-                             "Você pode encerrar o acesso a qualquer momento.", style="CardMuted.TLabel").pack(anchor="w", side="bottom")
+        tk.Label(home, text="Quando um técnico acessar este computador, uma faixa vermelha aparece no topo desta janela. "
+                            "Você pode encerrar o acesso a qualquer momento.", bg=BG, fg=MUTED, font=(FONT, 9), justify="left",
+                 anchor="w", wraplength=560).pack(fill="x", side="bottom")
+        self.layout, self.home_note = None, home.pack_slaves()[-1]
+        sh.on_resize.append(self.relayout)
 
         # --- Chat ---
-        chat = ttk.Frame(nb, style="Card.TFrame", padding=12)
-        nb.add(chat, text="Chat")
-        self.chat_view = ChatView(chat, "Escreva para a equipe de suporte — respondemos por aqui.")
+        chat, _ = sh.page("chat", "Chat", "chat", "Escreva para a equipe de suporte — respondemos por aqui.")
+        self.chat_view = ChatView(chat, "Nenhuma mensagem ainda. Diga olá!")
         self.chat_view.pack(fill="both", expand=True)
-        row = ttk.Frame(chat, style="Card.TFrame")
-        row.pack(fill="x", pady=(10, 0))
-        self.chat_in = ttk.Entry(row)
-        self.chat_in.pack(side="left", fill="x", expand=True)
-        self.chat_in.bind("<Return>", lambda e: self.send_chat())
-        ttk.Button(row, text="Enviar", command=self.send_chat).pack(side="left", padx=(8, 0))
+        self.chat_in = entry_row(chat, self.send_chat)
 
         # --- Chamados ---
-        tk_ = ttk.Frame(nb, style="Card.TFrame", padding=12)
-        nb.add(tk_, text="Chamados")
-        top = ttk.Frame(tk_, style="Card.TFrame")
-        top.pack(fill="x", pady=(0, 8))
-        ttk.Label(top, text="Seus chamados", style="H.TLabel").pack(side="left")
-        ttk.Button(top, text="+ Novo chamado", command=self.new_ticket).pack(side="right")
-        self.tlist = ttk.Treeview(tk_, columns=("n", "t", "s"), show="headings", height=4, selectmode="browse")
-        for c, t, w, st in (("n", "#", 50, False), ("t", "Assunto", 330, True), ("s", "Status", 130, False)):
+        tk_, acts = sh.page("ticket", "Chamados", "ticket", "Acompanhe seus chamados e responda à equipe.")
+        ttk.Button(acts, text="+ Novo chamado", style="Accent.TButton", command=self.new_ticket).pack(side="right")
+        lst = card(tk_, fill="x")
+        self.tlist = ttk.Treeview(lst, columns=("n", "t", "s"), show="headings", height=4, selectmode="browse")
+        for c, t, w, st in (("n", "#", 60, False), ("t", "Assunto", 300, True), ("s", "Status", 140, False)):
             self.tlist.heading(c, text=t, anchor="w")
-            self.tlist.column(c, width=w, stretch=st, anchor="w")
+            self.tlist.column(c, width=w, minwidth=50, stretch=st, anchor="w")
         self.tlist.pack(fill="x")
         self.tlist.bind("<<TreeviewSelect>>", lambda e: self.show_ticket())
         self.tview = ChatView(tk_, "Selecione um chamado para ver a conversa.")
-        self.tview.pack(fill="both", expand=True, pady=(10, 0))
-        row = ttk.Frame(tk_, style="Card.TFrame")
-        row.pack(fill="x", pady=(10, 0))
-        self.t_in = ttk.Entry(row)
-        self.t_in.pack(side="left", fill="x", expand=True)
-        self.t_in.bind("<Return>", lambda e: self.reply_ticket())
-        ttk.Button(row, text="Responder", command=self.reply_ticket).pack(side="left", padx=(8, 0))
+        self.tview.pack(fill="both", expand=True, pady=(12, 0))
+        self.t_in = entry_row(tk_, self.reply_ticket, "Responder")
+        sh.select("home")
 
         root.after(50, self.pump)
 
-    def alert(self, tab):
+    def relayout(self, width):
+        """Action tiles side by side when there is room, stacked when narrow; info cards always 2 columns."""
+        cw, wide = width - 52, width >= 700  # 52 = page padding
+        self.pill.compact(self.root.winfo_width() < Shell.COMPACT)
+        self.home_note.config(wraplength=max(200, cw))
+        for t in self.tiles:
+            t.wrap.config(wraplength=max(140, (cw - 12) // 2 - 90 if wide else cw - 90))
+        for v in self.values:
+            v.config(wraplength=max(120, (cw - 12) // 2 - 30))
+        if wide == self.layout:
+            return
+        self.layout = wide
+        box = self.tiles[0].master
+        for i, t in enumerate(self.tiles):
+            t.grid(row=0 if wide else i, column=i if wide else 0, sticky="nsew", padx=(0, 12) if wide and i == 0 else 0, pady=0 if wide else (0, 10))
+        box.columnconfigure(0, weight=1, uniform="t")
+        box.columnconfigure(1, weight=1 if wide else 0, uniform="t" if wide else "")
+
+    def alert(self, key):
         self.root.deiconify()
         self.root.lift()
         self.root.bell()
-        if self.nb.index("current") != tab:
-            self.nb.tab(tab, text=self.nb.tab(tab, "text").rstrip(" ●") + " ●")  # unread marker until the tab is opened
-
-    def tab_changed(self):
-        i = self.nb.index("current")
-        self.nb.tab(i, text=self.nb.tab(i, "text").rstrip(" ●"))
+        if self.shell.current != key:
+            self.shell.badge(key, "●")  # unread marker until the page is opened
 
     def pump(self):
         while not ui.empty():
@@ -303,13 +304,15 @@ class App:
         elif t == "state":
             u = m.get("user")
             self.vars["user"].set(u["name"] if u else "Aguardando vínculo pelo suporte")
-            self.hello.config(text=f"Olá, {u['name'].split()[0]}!" if u else "Olá!")
+            self.shell.pages["home"]["title"] = f"Olá, {u['name'].split()[0]}!" if u else "Olá!"
+            if self.shell.current == "home":
+                self.shell.select("home")
             self.tickets = m.get("tickets", [])
             self.render_tickets()
         elif t == "chat":
             self.chat_line(m)
             if m.get("side") == "admin":
-                self.alert(1)
+                self.alert("chat")
         elif t == "session_start":
             self.set_session(m.get("admin"))
         elif t == "session_stop":
@@ -320,7 +323,7 @@ class App:
     def set_session(self, admin):
         if admin:
             self.banner_text.config(text=f"●  {admin} está acessando este computador")
-            self.banner.pack(fill="x", before=self.nb)
+            self.banner.pack(fill="x")
             self.root.deiconify()
         else:
             self.banner.pack_forget()
@@ -350,8 +353,8 @@ class App:
         title = ttk.Entry(body, width=52)
         title.pack(fill="x", pady=(3, 10))
         ttk.Label(body, text="Descrição", style="Card.TLabel", font=("Segoe UI", 9, "bold")).pack(anchor="w")
-        desc = tk.Text(body, height=6, width=52, wrap="word", font=("Segoe UI", 10), relief="flat", highlightthickness=1,
-                       highlightbackground=LINE, highlightcolor="#2100cf", padx=8, pady=6)
+        desc = tk.Text(body, height=6, width=52, wrap="word", font=(FONT, 10), relief="flat", highlightthickness=1, bg=SOFT, fg=TXT,
+                       highlightbackground=LINE, highlightcolor=CYAN, padx=8, pady=6)
         desc.pack(fill="x", pady=(3, 6))
         err = ttk.Label(body, text="", style="Card.TLabel", foreground=BAD)
         err.pack(anchor="w")
@@ -362,11 +365,11 @@ class App:
             if not link.send({"type": "ticket_new", "title": title.get().strip(), "text": desc.get("1.0", "end").strip()}):
                 return err.config(text="Sem conexão com o servidor. Tente novamente em instantes.")
             win.destroy()
-            self.nb.select(2)
+            self.shell.select("ticket")
 
         btns = ttk.Frame(body, style="Card.TFrame")
         btns.pack(fill="x", pady=(10, 0))
-        ttk.Button(btns, text="Abrir chamado", command=ok).pack(side="right")
+        ttk.Button(btns, text="Abrir chamado", style="Accent.TButton", command=ok).pack(side="right")
         ttk.Button(btns, text="Cancelar", style="Ghost.TButton", command=win.destroy).pack(side="right", padx=8)
         title.bind("<Return>", lambda e: desc.focus_set())
         win.bind("<Escape>", lambda e: win.destroy())
@@ -380,7 +383,7 @@ class App:
             self.tlist.insert("", "end", iid=t["id"], values=(t["number"], t["title"], self.STATUS.get(t["status"], t["status"])), tags=(t["status"],))
         stripe(self.tlist)
         if any(t["id"] in old and len(t["messages"]) > old[t["id"]] and t["messages"][-1]["side"] == "admin" for t in self.tickets):
-            self.alert(2)
+            self.alert("ticket")
         new = [t["id"] for t in self.tickets if t["id"] not in old]
         if self._last and new:
             self.sel = new[-1]  # the ticket the user just opened

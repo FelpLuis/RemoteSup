@@ -18,6 +18,7 @@ const ENROLL_KEY = process.env.ENROLL_KEY || cfg.enrollKey || 'troque-esta-chave
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || cfg.adminPassword;
 // HTTPS turns on by itself when install.sh has created tls/cert.pem + tls/key.pem
 const TLS_CERT = path.join(__dirname, 'tls', 'cert.pem'), TLS_KEY = path.join(__dirname, 'tls', 'key.pem');
+const TLS_CA = path.join(__dirname, 'tls', 'ca.pem');
 const TLS = fs.existsSync(TLS_CERT) && fs.existsSync(TLS_KEY);
 const DAY = 864e5;
 // app builds published from the panel; clients compare the sha256 with their own exe and replace themselves
@@ -187,7 +188,8 @@ app.get('/api/agent-config', (req, res) => {
   res.json({
     server: `${TLS ? 'https' : 'http'}://${host}:${cfg.publicPort || PORT}`,
     enrollKey: ENROLL_KEY,
-    ...(TLS && { cert: fs.readFileSync(TLS_CERT, 'utf8') }),
+    // the root install.sh signs the server cert with (older installs: the server cert itself)
+    ...(TLS && { cert: fs.readFileSync(fs.existsSync(TLS_CA) ? TLS_CA : TLS_CERT, 'utf8') }),
   });
 });
 const find = (list, req, res) => {
@@ -341,6 +343,12 @@ app.post('/api/tickets/:id/reply', (req, res) => {
   if (t.status === 'aberto') t.status = 'em_atendimento';
   ticketMessage(t, adminName(req.adminId), String(req.body.text), 'admin');
   res.json({ ok: true });
+});
+
+// any unexpected failure answers JSON so the panel can show it (express would send an HTML page)
+app.use((err, req, res, next) => {
+  console.error(req.method, req.path, err);
+  res.status(err.status || 500).json({ error: `Erro no servidor: ${err.message}` });
 });
 
 // ---------- WebSocket ----------

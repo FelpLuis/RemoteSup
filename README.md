@@ -36,6 +36,12 @@ Rodado no host com o ID do CT, o `install.sh` faz tudo:
 
 Painel: `https://190.111.110.13:48080`. Teste: `npm test`.
 
+**Usar um domínio** (ex.: `suporteinterno.updown.com.br`): crie o registro DNS A apontando para `190.111.110.13`, troque
+`publicHost` em `/opt/updown-suporte/config.json` pelo domínio e rode o `install.sh 105` de novo. O certificado do servidor
+é reemitido cobrindo o domínio **e** o IP antigo, assinado pela mesma raiz que os apps já confiam: os PCs já instalados
+continuam funcionando sem trocar nada. Para os novos, baixe o `config.json` de novo no painel (já vem com o domínio).
+Painel: `https://suporteinterno.updown.com.br:48080`.
+
 ## 2. Gerar os .exe
 
 Automático: o workflow **Build Windows apps** (GitHub Actions) gera `UpDownSuporte.exe`, `UpDownSuporteAdmin.exe` e `config.json` como artefato.
