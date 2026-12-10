@@ -3,3 +3,4 @@ data.json*
 server/config.json
 server/tls/
 server/public/server.cer
+__pycache__/
