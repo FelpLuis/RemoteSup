@@ -1,18 +1,27 @@
 // RemoteSup server: REST API for the web panel/admin app + WebSocket relay between agents and admin apps.
 const express = require('express');
 const http = require('http');
+const https = require('https');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { WebSocketServer } = require('ws');
 
-const PORT = process.env.PORT || 8080;
+// settings: server/config.json (see config.example.json), environment variables override it
+const CFG_FILE = path.join(__dirname, 'config.json');
+const cfg = fs.existsSync(CFG_FILE) ? JSON.parse(fs.readFileSync(CFG_FILE, 'utf8')) : {};
+const PORT = process.env.PORT || cfg.port || 48080;
 const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data.json');
-const ENROLL_KEY = process.env.ENROLL_KEY || 'troque-esta-chave';
+const ENROLL_KEY = process.env.ENROLL_KEY || cfg.enrollKey || 'troque-esta-chave';
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || cfg.adminPassword;
+// HTTPS turns on by itself when install.sh has created tls/cert.pem + tls/key.pem
+const TLS_CERT = path.join(__dirname, 'tls', 'cert.pem'), TLS_KEY = path.join(__dirname, 'tls', 'key.pem');
+const TLS = fs.existsSync(TLS_CERT) && fs.existsSync(TLS_KEY);
+const DAY = 864e5;
 
 // ---------- persistence ----------
 // shortcut: whole DB in one JSON file rewritten on each change; move to SQLite/Postgres past a few hundred machines.
-let db = { admins: [], users: [], machines: [], tickets: [], chats: {} };
+let db = { admins: [], users: [], machines: [], tickets: [], chats: {}, sessions: {} };
 if (fs.existsSync(DATA_FILE)) db = { ...db, ...JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')) };
 function save() {
   fs.writeFileSync(DATA_FILE + '.tmp', JSON.stringify(db, null, 1));
@@ -29,14 +38,18 @@ function checkPass(p, stored) {
   return crypto.timingSafeEqual(Buffer.from(h, 'hex'), crypto.scryptSync(p, salt, 32));
 }
 if (!db.admins.length) {
-  const pass = process.env.ADMIN_PASSWORD || 'admin';
+  const pass = ADMIN_PASSWORD || 'admin';
   db.admins.push({ id: id(), username: 'admin', name: 'Administrador', pass: hashPass(pass) });
   save();
-  console.log(`Admin inicial criado: admin / ${process.env.ADMIN_PASSWORD ? '(ADMIN_PASSWORD)' : 'admin'} — troque a senha.`);
+  console.log(`Admin inicial criado: admin / ${ADMIN_PASSWORD ? '(adminPassword)' : 'admin'} — troque a senha.`);
 }
 
 // ---------- live state ----------
-const sessions = new Map(); // token -> adminId (admin logins, memory only)
+// admin logins persist in the DB so a restart (e.g. Windows service restart) doesn't log everyone out
+function sessionAdmin(token) {
+  const s = token && db.sessions[token];
+  return s && s.exp > Date.now() && db.admins.some(a => a.id === s.adminId) ? s.adminId : null;
+}
 const agents = new Map(); // machineId -> ws
 const adminSockets = new Set(); // admin app sockets
 const remote = new Map(); // machineId -> admin ws currently controlling it
@@ -83,15 +96,27 @@ app.post('/api/login', (req, res) => {
   const a = db.admins.find(x => x.username === req.body.username);
   if (!a || !checkPass(String(req.body.password || ''), a.pass)) return res.status(401).json({ error: 'Usuário ou senha inválidos' });
   const token = crypto.randomBytes(24).toString('hex');
-  sessions.set(token, a.id);
+  for (const [t, x] of Object.entries(db.sessions)) if (x.exp < Date.now()) delete db.sessions[t];
+  // "manter conectado": 30 days, otherwise 12 hours
+  db.sessions[token] = { adminId: a.id, exp: Date.now() + (req.body.remember ? 30 * DAY : DAY / 2) };
+  save();
   res.json({ token, admin: { id: a.id, name: a.name, username: a.username } });
 });
 
 app.use('/api', (req, res, next) => {
-  const adminId = sessions.get((req.headers.authorization || '').replace('Bearer ', ''));
-  if (!adminId || !db.admins.some(a => a.id === adminId)) return res.status(401).json({ error: 'Não autenticado' });
-  req.adminId = adminId;
+  req.token = (req.headers.authorization || '').replace('Bearer ', '');
+  req.adminId = sessionAdmin(req.token);
+  if (!req.adminId) return res.status(401).json({ error: 'Não autenticado' });
   next();
+});
+app.get('/api/me', (req, res) => {
+  const { pass, ...a } = db.admins.find(x => x.id === req.adminId);
+  res.json(a);
+});
+app.post('/api/logout', (req, res) => {
+  delete db.sessions[req.token];
+  save();
+  res.json({ ok: true });
 });
 const find = (list, req, res) => {
   const item = db[list].find(x => x.id === req.params.id);
@@ -119,7 +144,7 @@ app.put('/api/admins/:id', (req, res) => {
 app.delete('/api/admins/:id', (req, res) => {
   if (req.params.id === req.adminId) return res.status(400).json({ error: 'Não é possível excluir a si mesmo' });
   db.admins = db.admins.filter(a => a.id !== req.params.id);
-  for (const [t, aid] of sessions) if (aid === req.params.id) sessions.delete(t);
+  for (const [t, x] of Object.entries(db.sessions)) if (x.adminId === req.params.id) delete db.sessions[t];
   save();
   res.json({ ok: true });
 });
@@ -207,10 +232,21 @@ app.post('/api/tickets/:id/reply', (req, res) => {
 });
 
 // ---------- WebSocket ----------
-const server = http.createServer(app);
+const server = TLS
+  ? https.createServer({ cert: fs.readFileSync(TLS_CERT), key: fs.readFileSync(TLS_KEY) }, app)
+  : http.createServer(app);
 const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 60 * 1024 * 1024 });
 
+// keepalive: routers/port redirects drop idle TCP; also detects dead peers in ~60s
+setInterval(() => wss.clients.forEach(ws => {
+  if (ws.alive === false) return ws.terminate();
+  ws.alive = false;
+  ws.ping();
+}), 30000).unref();
+
 wss.on('connection', (ws, req) => {
+  ws.alive = true;
+  ws.on('pong', () => { ws.alive = true; });
   const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
   ws.on('message', raw => {
     let msg;
@@ -237,7 +273,7 @@ wss.on('connection', (ws, req) => {
 function hello(ws, msg, ip) {
   if (msg.type !== 'hello') return ws.close();
   if (msg.role === 'admin') {
-    const adminId = sessions.get(msg.token);
+    const adminId = sessionAdmin(msg.token);
     if (!adminId) return send(ws, { type: 'error', error: 'Token inválido' }) || ws.close();
     Object.assign(ws, { role: 'admin', adminId });
     adminSockets.add(ws);
@@ -290,7 +326,7 @@ function fromAgent(ws, msg) {
       send(remote.get(m.id), { ...msg, machineId: m.id });
       break;
     case 'session_stop': // the user ended the remote access from the agent window
-      send(remote.get(m.id), { type: 'session_end', machineId: m.id, reason: 'O usuário encerrou o acesso' });
+      send(remote.get(m.id), { type: 'session_end', machineId: m.id, reason: 'O usuário encerrou o acesso', final: true });
       remote.delete(m.id);
       notifyAdmins();
       break;
@@ -312,7 +348,7 @@ function fromAdmin(ws, msg) {
     }
     case 'session_start':
       if (!agent) return send(ws, { type: 'session_end', machineId: msg.machineId, reason: 'Máquina offline' });
-      if (remote.has(msg.machineId) && !owns) return send(ws, { type: 'session_end', machineId: msg.machineId, reason: 'Outro administrador já está conectado' });
+      if (remote.has(msg.machineId) && !owns) return send(ws, { type: 'session_end', machineId: msg.machineId, reason: 'Outro administrador já está conectado', final: true });
       remote.set(msg.machineId, ws);
       send(agent, { type: 'session_start', admin: name });
       notifyAdmins();
@@ -327,5 +363,5 @@ function fromAdmin(ws, msg) {
   }
 }
 
-server.listen(PORT, () => console.log(`RemoteSup em http://localhost:${PORT}  (chave de registro dos agentes: ${ENROLL_KEY === 'troque-esta-chave' ? 'padrão, defina ENROLL_KEY' : 'ENROLL_KEY'})`));
+server.listen(PORT, () => console.log(`UpDown Suporte em ${TLS ? 'https' : 'http (sem criptografia!)'}://0.0.0.0:${PORT}  (chave de registro dos agentes: ${ENROLL_KEY === 'troque-esta-chave' ? 'padrão, defina ENROLL_KEY' : 'ENROLL_KEY'})`));
 module.exports = server;

@@ -13,7 +13,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from PIL import Image, ImageTk
 
-from common import BG, Link, brand, data_dir, load_json, save_json
+from common import BG, CYAN, NAVY, Link, brand, data_dir, load_json, save_json, ssl_context
 
 PREFS = os.path.join(data_dir(), "admin.json")
 STATUS = {"aberto": "Aberto", "em_atendimento": "Em atendimento", "fechado": "Fechado"}
@@ -49,14 +49,21 @@ class Api:
         req = urllib.request.Request(self.server + "/api" + path, method=method, data=json.dumps(body).encode() if body is not None else None,
                                      headers={"Content-Type": "application/json", "Authorization": f"Bearer {self.token}"})
         try:
-            with urllib.request.urlopen(req, timeout=15) as r:
+            with urllib.request.urlopen(req, timeout=15, context=ssl_context()) as r:
                 return json.loads(r.read())
         except urllib.error.HTTPError as e:
             raise RuntimeError(json.loads(e.read() or b"{}").get("error", str(e)))
 
 
 def login_dialog(root):
-    prefs = load_json(PREFS, {"server": "http://localhost:8080", "username": ""})
+    prefs = load_json(PREFS, {"server": "https://190.111.110.13:48080", "username": ""})
+    if prefs.get("token"):  # "manter conectado": reuse the saved login while the server still accepts it
+        api = Api(prefs["server"])
+        api.token = prefs["token"]
+        try:
+            return {"api": api, "admin": api("/me")}
+        except Exception:
+            pass
     win = tk.Toplevel(root)
     win.title("UpDown Suporte — Login")
     win.resizable(False, False)
@@ -70,19 +77,21 @@ def login_dialog(root):
         vals[k] = ttk.Entry(win, width=34, show="*" if k == "password" else "")
         vals[k].insert(0, prefs.get(k, ""))
         vals[k].grid(row=i + 1, column=1, padx=8, pady=4)
+    keep = tk.BooleanVar(value=True)
+    ttk.Checkbutton(win, text="Manter conectado", variable=keep).grid(row=4, column=1, sticky="w", padx=8)
 
     def go(_=None):
         api = Api(vals["server"].get())
         try:
-            r = api("/login", "POST", {"username": vals["username"].get(), "password": vals["password"].get()})
+            r = api("/login", "POST", {"username": vals["username"].get(), "password": vals["password"].get(), "remember": keep.get()})
         except Exception as e:
             return messagebox.showerror("Login", str(e), parent=win)
         api.token = r["token"]
-        save_json(PREFS, {"server": api.server, "username": vals["username"].get()})
+        save_json(PREFS, {"server": api.server, "username": vals["username"].get(), "token": api.token if keep.get() else None})
         result.update(api=api, admin=r["admin"])
         win.destroy()
 
-    ttk.Button(win, text="Entrar", command=go).grid(row=4, column=1, sticky="e", padx=8, pady=8)
+    ttk.Button(win, text="Entrar", command=go).grid(row=5, column=1, sticky="e", padx=8, pady=8)
     win.bind("<Return>", go)
     win.protocol("WM_DELETE_WINDOW", root.destroy)
     vals["password"].focus()
@@ -103,6 +112,9 @@ class Viewer:
         ttk.Button(bar, text="Enviar arquivo", command=lambda: app.send_file(mid)).pack(side="left", padx=2, pady=2)
         ttk.Button(bar, text="Chat", command=lambda: app.open_chat(mid)).pack(side="left", padx=2)
         ttk.Button(bar, text="Encerrar", command=self.close).pack(side="left", padx=2)
+        self.keep = tk.BooleanVar(value=True)
+        ttk.Checkbutton(bar, text="Manter conectado (reconecta após queda ou reinício)", variable=self.keep).pack(side="left", padx=8)
+        self.waiting = False
         self.info = ttk.Label(bar, text="Aguardando imagem…")
         self.info.pack(side="left", padx=10)
         self.screen = tk.Label(self.win, bg="black", takefocus=1)
@@ -116,8 +128,20 @@ class Viewer:
         s.bind("<KeyPress>", lambda e: self.key(e, "keydown"))
         s.bind("<KeyRelease>", lambda e: self.key(e, "keyup"))
         self.win.protocol("WM_DELETE_WINDOW", self.close)
-        app.link.send({"type": "session_start", "machineId": mid})
+        self.start()
         s.focus_set()
+
+    def start(self):
+        self.waiting = False
+        self.app.link.send({"type": "session_start", "machineId": self.mid})
+
+    def ended(self, m):
+        if self.keep.get() and not m.get("final"):  # never retry when the user ended it or another tech holds it
+            self.waiting = True  # App retries when the machine shows up online again
+            self.info.config(text=f"{m.get('reason', '')} — aguardando a máquina voltar para reconectar…")
+        else:
+            self.close(notify=False)
+            messagebox.showinfo("Sessão encerrada", f"{self.app.mname(self.mid)}: {m.get('reason', '')}")
 
     def send(self, m):
         self.app.link.send({"type": "input", "machineId": self.mid, **m})
@@ -139,6 +163,8 @@ class Viewer:
         return "break"  # keep Tab/Alt etc. from acting on this window
 
     def frame(self, data):
+        if self.waiting:  # stray frame from the session that just dropped
+            return
         im = Image.open(io.BytesIO(base64.b64decode(data)))
         W, H = max(self.screen.winfo_width(), 1), max(self.screen.winfo_height(), 1)
         scale = min(W / im.width, H / im.height)
@@ -193,7 +219,8 @@ class App:
         root.deiconify()
         root.title(f"UpDown Suporte — {admin['name']}")
         root.geometry("1000x660")
-        brand(root, f"técnico · {admin['name']}")
+        bar = brand(root, f"técnico · {admin['name']}")
+        tk.Button(bar, text="Sair", command=self.logout, bg=NAVY, fg=CYAN, bd=0, activebackground=NAVY).pack(side="right", padx=12)
 
         self.status = ttk.Label(root, text="Conectando…")
         self.status.pack(fill="x", padx=6)
@@ -245,6 +272,16 @@ class App:
         self.link = Link(api.server, lambda: {"type": "hello", "role": "admin", "token": api.token}, self.q.put)
         self.refresh()
         root.after(30, self.pump)
+
+    def logout(self):
+        try:
+            self.api("/logout", "POST", {})
+        except Exception:
+            pass
+        prefs = load_json(PREFS, {})
+        prefs.pop("token", None)
+        save_json(PREFS, prefs)
+        self.root.destroy()
 
     # ---- data ----
     def refresh(self):
@@ -359,6 +396,8 @@ class App:
         t = m.get("type")
         if t == "_connected":
             self.status.config(text="Conectado ao servidor")
+            for v in self.viewers.values():  # resume remote sessions after our own link dropped
+                v.start()
         elif t == "_disconnected":
             self.status.config(text="Sem conexão — tentando novamente…")
         elif t == "error":
@@ -366,6 +405,10 @@ class App:
             self.root.destroy()
         elif t == "refresh":
             self.refresh()
+            online = {m["id"] for m in self.machines if m["online"]}
+            for v in list(self.viewers.values()):
+                if v.waiting and v.mid in online:
+                    v.start()
         elif t == "chat":
             if m["machineId"] not in self.chats and m.get("side") == "user":
                 self.open_chat(m["machineId"])  # history load already includes this message
@@ -375,8 +418,7 @@ class App:
         elif t == "session_end":
             v = self.viewers.get(m["machineId"])
             if v:
-                v.close(notify=False)
-                messagebox.showinfo("Sessão encerrada", f"{self.mname(m['machineId'])}: {m.get('reason', '')}")
+                v.ended(m)
         elif t == "dispatch":
             self.refresh()
             self.root.deiconify()

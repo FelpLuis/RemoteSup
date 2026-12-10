@@ -1,6 +1,7 @@
 """Shared by the agent and the admin app: config paths and a self-reconnecting WebSocket link."""
 import json
 import os
+import ssl
 import sys
 import threading
 import time
@@ -31,6 +32,18 @@ def save_json(path, obj):
         json.dump(obj, f, indent=1)
 
 
+def ssl_context():
+    """Trust only the server's own certificate when server.cer sits next to the app (self-signed on a bare IP)."""
+    path = os.path.join(app_dir(), "server.cer")
+    if not os.path.exists(path):
+        return ssl.create_default_context()  # server with a regular CA certificate
+    with open(path, "rb") as f:
+        data = f.read()
+    ctx = ssl.create_default_context(cadata=data.decode() if data.lstrip().startswith(b"-----") else data)
+    ctx.verify_flags &= ~getattr(ssl, "VERIFY_X509_STRICT", 0)  # pinned self-signed cert; strict CA checks add nothing
+    return ctx
+
+
 def ws_url(server):
     return server.rstrip("/").replace("https://", "wss://").replace("http://", "ws://") + "/ws"
 
@@ -47,8 +60,8 @@ class Link:
     def _run(self):
         while True:
             try:
-                ws = websocket.create_connection(self.url, timeout=10)
-                ws.settimeout(None)
+                ws = websocket.create_connection(self.url, timeout=10, sslopt={"context": ssl_context()})
+                ws.settimeout(90)  # server pings every 30s, so 90s of silence means the link is dead -> reconnect
                 ws.send(json.dumps(self.hello()))
                 self.ws = ws
                 self.on_message({"type": "_connected"})

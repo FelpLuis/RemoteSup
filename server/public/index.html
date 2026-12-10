@@ -53,17 +53,21 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&
 const fmt = d => d ? new Date(d).toLocaleString('pt-BR') : '';
 const LOGO = '<div class="logo"><img src="/favicon.svg" alt=""><span><span class="up">up</span>down<small>suporte</small></span></div>';
 const STATUS = { aberto: 'Aberto', em_atendimento: 'Em atendimento', fechado: 'Fechado' };
-let token = localStorage.token, me = JSON.parse(localStorage.me || 'null'), tab = 'machines', selTicket = null, selMachine = null;
+// "manter conectado" keeps the login in localStorage; otherwise it dies with the tab
+let token = localStorage.token || sessionStorage.token, me = JSON.parse(localStorage.me || sessionStorage.me || 'null'), tab = 'machines', selTicket = null, selMachine = null;
 let data = { machines: [], users: [], tickets: [], admins: [] };
 
 async function api(path, method = 'GET', body) {
   const r = await fetch('/api' + path, { method, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: body && JSON.stringify(body) });
-  if (r.status === 401 && path !== '/login') { logout(); throw new Error('Sessão expirada'); }
+  if (r.status === 401 && path !== '/login') { logout(false); throw new Error('Sessão expirada'); }
   const j = await r.json();
   if (!r.ok) { alert(j.error || 'Erro'); throw new Error(j.error); }
   return j;
 }
-function logout() { localStorage.clear(); token = null; render(); }
+function logout(server = true) {
+  if (server && token) fetch('/api/logout', { method: 'POST', headers: { Authorization: 'Bearer ' + token } });
+  localStorage.clear(); sessionStorage.clear(); token = null; render();
+}
 
 async function load() {
   [data.machines, data.users, data.tickets, data.admins] = await Promise.all(['/machines', '/users', '/tickets', '/admins'].map(p => api(p)));
@@ -74,6 +78,7 @@ function render() {
   if (!token) return $('#app').innerHTML = `
     <div id="login" class="card">${LOGO}
       <form onsubmit="login(event)"><input name="u" placeholder="Usuário" required><input name="p" type="password" placeholder="Senha" required>
+      <label class="mut" style="display:flex;gap:6px;align-items:center;margin-bottom:10px"><input type="checkbox" name="k" checked style="width:auto;margin:0"> Manter conectado</label>
       <button class="b p" style="width:100%">Entrar</button><p class="err" id="lerr"></p></form></div>`;
   const tabs = { machines: 'Máquinas', tickets: 'Chamados', users: 'Usuários', admins: 'Administradores' };
   const open = data.tickets.filter(t => t.status !== 'fechado').length;
@@ -86,10 +91,11 @@ function render() {
 
 async function login(e) {
   e.preventDefault();
-  const r = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: e.target.u.value, password: e.target.p.value }) });
+  const r = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: e.target.u.value, password: e.target.p.value, remember: e.target.k.checked }) });
   const j = await r.json();
   if (!r.ok) return $('#lerr').textContent = j.error;
-  token = localStorage.token = j.token; me = j.admin; localStorage.me = JSON.stringify(me);
+  const st = e.target.k.checked ? localStorage : sessionStorage;
+  token = st.token = j.token; me = j.admin; st.me = JSON.stringify(me);
   load();
 }
 

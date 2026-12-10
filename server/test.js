@@ -95,6 +95,15 @@ test('fluxo completo', async () => {
   const again = client({ type: 'hello', role: 'agent', token: welcome.token });
   assert.strictEqual((await again.next(m => m.type === 'welcome')).machineId, mid);
 
+  // "manter conectado" token outlives a normal one; logout revokes it
+  const kept = await (await fetch(base + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'admin', password: 'admin', remember: true }) })).json();
+  const auth = t => ({ headers: { Authorization: 'Bearer ' + t } });
+  const db = JSON.parse(fs.readFileSync(process.env.DATA_FILE, 'utf8'));
+  assert.ok(db.sessions[kept.token].exp - db.sessions[login.token].exp > 20 * 864e5);
+  assert.strictEqual((await (await fetch(base + '/api/me', auth(kept.token))).json()).username, 'admin');
+  await fetch(base + '/api/logout', { method: 'POST', ...auth(kept.token) });
+  assert.strictEqual((await fetch(base + '/api/me', auth(kept.token))).status, 401);
+
   [bad, again, admin].forEach(w => w.close());
   server.close();
 });

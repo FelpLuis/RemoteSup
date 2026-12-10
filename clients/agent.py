@@ -1,12 +1,14 @@
-"""RemoteSup Agent: runs on the user's PC. Shares screen/input with the support team, chat and tickets."""
+"""UpDown Suporte agent: runs on the user's PC. Shares screen/input with the support team, chat and tickets.
+
+Windows: `UpDownSuporte.exe` installs/starts the service; the service runs `--session` in the user's session.
+`--uninstall` removes the service. On other OSes (dev) it just runs the window.
+"""
 import base64
-import getpass
 import io
 import os
 import platform
 import queue
 import socket
-import subprocess
 import sys
 import threading
 import time
@@ -23,8 +25,14 @@ from common import Link, app_dir, brand, data_dir, load_json, save_json
 pyautogui.FAILSAFE = False  # admin's mouse in a corner must not abort input
 pyautogui.PAUSE = 0
 
+WIN = sys.platform == "win32"
+if WIN:
+    import winservice
 CFG = load_json(os.path.join(app_dir(), "config.json"), {})
-STATE_FILE = os.path.join(data_dir(), "agent.json")
+# ProgramData: the same machine identity whatever account (SYSTEM via service, or a user) runs the agent
+STATE_DIR = os.path.join(os.environ["ProgramData"], "UpDownSuporte") if WIN else data_dir()
+os.makedirs(STATE_DIR, exist_ok=True)
+STATE_FILE = os.path.join(STATE_DIR, "agent.json")
 state = load_json(STATE_FILE, {})
 ui = queue.Queue()  # messages for the Tk thread
 
@@ -41,7 +49,7 @@ def local_ip():
 def machine_info():
     mem, disk = psutil.virtual_memory(), psutil.disk_usage(os.environ.get("SystemDrive", "/") + "\\" if sys.platform == "win32" else "/")
     return {
-        "hostname": socket.gethostname(), "winUser": getpass.getuser(),
+        "hostname": socket.gethostname(), "winUser": winservice.console_user() if WIN else os.environ.get("USER", ""),
         "os": f"{platform.system()} {platform.release()} ({platform.version()})",
         "cpu": platform.processor(), "cores": psutil.cpu_count(),
         "ramTotal": mem.total, "ramPercent": mem.percent,
@@ -50,11 +58,8 @@ def machine_info():
     }
 
 
-def install_autostart():
-    # Start at every logon with highest privileges (admin) and no UAC prompt.
-    if sys.platform == "win32" and getattr(sys, "frozen", False):
-        subprocess.run(["schtasks", "/create", "/tn", "RemoteSupAgent", "/tr", f'"{sys.executable}"',
-                        "/sc", "onlogon", "/rl", "highest", "/f"], capture_output=True, creationflags=0x08000000)
+def follow_input_desktop():
+    return WIN and winservice.follow_input_desktop()
 
 
 class Streamer:
@@ -67,10 +72,15 @@ class Streamer:
             threading.Thread(target=self._run, daemon=True).start()
 
     def _run(self):
-        with mss.mss() as sct:  # mss must live in the thread that grabs
+        follow_input_desktop()
+        sct = mss.mss()  # mss must live in the thread that grabs
+        while self.active:
+            t = time.time()
+            if follow_input_desktop():  # logon screen / UAC came up (or went away): grab from the new desktop
+                sct.close()
+                sct = mss.mss()
             mon = sct.monitors[1]  # shortcut: primary monitor only; add a monitor picker if multi-screen support is needed
-            while self.active:
-                t = time.time()
+            try:
                 shot = sct.grab(mon)
                 im = Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
                 im.thumbnail((1600, 1600))
@@ -78,13 +88,17 @@ class Streamer:
                 im.save(buf, "JPEG", quality=55)
                 # shortcut: full JPEG every ~8 fps, no diffing/backpressure; fine on LAN, use a video codec for slow links.
                 link.send({"type": "frame", "data": base64.b64encode(buf.getvalue()).decode()})
-                time.sleep(max(0, 0.12 - (time.time() - t)))
+            except Exception as e:  # grab fails for a moment while desktops switch; keep streaming
+                print("captura:", e)
+            time.sleep(max(0, 0.12 - (time.time() - t)))
+        sct.close()
 
 
 streamer = Streamer()
 
 
 def do_input(m):
+    follow_input_desktop()
     w, h = pyautogui.size()
     k = m.get("kind")
     if k in ("move", "down", "up"):
@@ -102,7 +116,8 @@ def do_input(m):
 
 
 def save_file(m):
-    folder = os.path.join(os.path.expanduser("~"), "Downloads", "RemoteSup")
+    # Public Downloads on Windows: the agent may run as SYSTEM, whose own home the user can't see
+    folder = os.path.join(os.environ.get("PUBLIC") or os.path.expanduser("~"), "Downloads", "UpDownSuporte")
     os.makedirs(folder, exist_ok=True)
     path = os.path.join(folder, os.path.basename(m["name"]) or "arquivo")  # basename: never let a sender write outside the folder
     with open(path, "wb") as f:
@@ -301,11 +316,31 @@ class App:
 
 
 if __name__ == "__main__":
+    arg = sys.argv[1] if len(sys.argv) > 1 else ""
+    if WIN and arg == "--service":
+        winservice.run_service()
+        sys.exit()
+    if WIN and arg == "--uninstall":
+        tk.Tk().withdraw()
+        ok = winservice.uninstall()
+        messagebox.showinfo("UpDown Suporte", "Serviço removido." if ok else "Serviço não estava instalado.")
+        sys.exit()
+    if WIN and getattr(sys, "frozen", False) and arg != "--session":
+        # double-click / deploy: put the service in place; it opens this app in the user's session by itself
+        if not winservice.is_running():
+            tk.Tk().withdraw()
+            try:
+                winservice.install()
+                messagebox.showinfo("UpDown Suporte", "Suporte remoto instalado e ativo.\nA janela abre em alguns segundos.")
+            except Exception as e:
+                messagebox.showerror("UpDown Suporte", f"Falha ao instalar o serviço:\n{e}")
+        sys.exit()
+    if WIN and not winservice.single_instance():
+        sys.exit()
     if not CFG.get("server"):
         tk.Tk().withdraw()
         messagebox.showerror("UpDown Suporte", f"config.json não encontrado ou sem 'server' em {app_dir()}")
         sys.exit(1)
-    install_autostart()
     root = tk.Tk()
     App(root)
     link = Link(CFG["server"], hello, on_message)

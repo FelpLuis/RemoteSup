@@ -1,2 +1,5 @@
 node_modules/
 data.json*
+server/config.json
+server/tls/
+server/public/server.cer

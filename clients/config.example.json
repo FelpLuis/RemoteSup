@@ -1,4 +1,4 @@
 {
-  "server": "http://SEU-SERVIDOR:8080",
-  "enrollKey": "troque-esta-chave"
+  "server": "https://190.111.110.13:48080",
+  "enrollKey": "COLE-AQUI-a-chave-mostrada-pelo-install.sh"
 }

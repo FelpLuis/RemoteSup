@@ -18,7 +18,7 @@ jobs:
         with: { python-version: "3.12" }
       - run: pip install -r clients/requirements.txt pyinstaller
       - name: Agent (runs elevated)
-        run: pyinstaller --onefile --noconsole --uac-admin --icon clients/assets/icon.ico --add-data "clients/assets;assets" --name UpDownSuporte clients/agent.py
+        run: pyinstaller --onefile --noconsole --uac-admin --hidden-import win32timezone --icon clients/assets/icon.ico --add-data "clients/assets;assets" --name UpDownSuporte clients/agent.py
       - name: Admin
         run: pyinstaller --onefile --noconsole --icon clients/assets/icon.ico --add-data "clients/assets;assets" --name UpDownSuporteAdmin clients/admin.py
       - run: copy clients\config.example.json dist\config.json
