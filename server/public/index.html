@@ -22,8 +22,8 @@
   .shell { display:grid; grid-template-columns:240px 1fr; min-height:100vh; }
   aside { background:linear-gradient(180deg, var(--navy), var(--deep)); color:#fff; padding:18px 12px; display:flex; flex-direction:column; gap:4px; position:sticky; top:0; height:100vh; }
   .logo { display:flex; align-items:center; gap:10px; font-weight:800; font-size:21px; letter-spacing:-.6px; color:#fff; padding:4px 10px 18px; }
-  .logo img { width:32px; height:32px; background:#fff; border-radius:9px; padding:3px; }
-  .logo .up { color:var(--cyan); } .logo small { display:block; font-weight:600; font-size:11px; color:var(--lilac); letter-spacing:.8px; text-transform:uppercase; margin-top:-3px; }
+  .logo img { height:38px; display:block; }
+  .logo small { font-weight:600; font-size:10px; color:var(--lilac); letter-spacing:.8px; text-transform:uppercase; }
   aside nav { display:flex; flex-direction:column; gap:2px; }
   aside nav button { display:flex; align-items:center; gap:12px; background:none; border:0; color:#cfc8f5; padding:10px 12px; border-radius:9px; cursor:pointer; text-align:left; font-weight:500; }
   aside nav button:hover { background:rgba(255,255,255,.07); color:#fff; }
@@ -96,6 +96,13 @@
   .kpis { display:grid; grid-template-columns:repeat(4, 1fr); gap:16px; margin-bottom:16px; }
   .kpi { padding:18px; display:flex; gap:14px; align-items:center; cursor:pointer; transition:transform .12s; }
   .kpi:hover { transform:translateY(-2px); }
+  .days { display:flex; align-items:flex-end; gap:4px; height:170px; overflow-x:auto; }
+  .days > div { flex:1 0 22px; height:100%; display:flex; flex-direction:column; justify-content:flex-end; align-items:center; gap:4px; }
+  .days i { display:flex; align-items:flex-end; width:100%; max-width:30px; background:var(--cyan); border-radius:5px 5px 0 0; min-height:2px; }
+  .days b { display:block; width:100%; background:var(--pri); border-radius:5px 5px 0 0; }
+  .days span { font-size:10px; color:var(--mut); }
+  .lg { display:inline-block; width:10px; height:10px; border-radius:3px; margin:0 4px 0 10px; vertical-align:-1px; } .lg.a { background:var(--cyan); } .lg.b { background:var(--pri); }
+  .top input[type=date] { margin-left:4px; }
   .kpi .ico { width:44px; height:44px; border-radius:12px; display:grid; place-items:center; }
   .kpi .ico svg { width:22px; height:22px; }
   .kpi .n { font-size:26px; font-weight:800; letter-spacing:-.5px; line-height:1.1; }
@@ -148,7 +155,7 @@
   /* login */
   .login { min-height:100vh; display:grid; grid-template-columns:1.1fr 1fr; }
   .login .art { background:radial-gradient(circle at 20% 20%, rgba(0,191,242,.35), transparent 45%), radial-gradient(circle at 85% 80%, rgba(193,111,253,.4), transparent 45%), linear-gradient(135deg, var(--navy), var(--deep)); color:#fff; padding:48px; display:flex; flex-direction:column; justify-content:space-between; }
-  .login .art .logo { font-size:28px; padding:0; } .login .art .logo img { width:44px; height:44px; }
+  .login .art .logo { font-size:28px; padding:0; } .login .art .logo img { height:54px; }
   .login .art h2 { font-size:34px; letter-spacing:-1px; line-height:1.15; margin:0 0 12px; max-width:420px; }
   .login .art p { color:#cfc8f5; max-width:400px; margin:0; }
   .login .frm { display:grid; place-items:center; padding:32px; }
@@ -211,9 +218,10 @@ const P = {
   key: '<circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M17 6l3 3"/>',
   arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>',
   alert: '<path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17h.01"/>',
+  chart: '<path d="M4 20V4M4 20h16M8 16v-5M12 16V8M16 16v-3"/>',
 };
 const I = (n, cls = 'i') => `<svg class="${cls}" viewBox="0 0 24 24">${P[n]}</svg>`;
-const LOGO = '<div class="logo"><img src="/favicon.svg" alt=""><div><span class="up">up</span>down<small>suporte</small></div></div>';
+const LOGO = '<div class="logo"><img src="/logo.svg" alt="UpDown"><small>suporte</small></div>';
 const STATUS = { aberto: 'Aberto', em_atendimento: 'Em atendimento', fechado: 'Fechado' };
 const APPNAME = { agent: 'App das máquinas', admin: 'App do técnico' };
 const APPFILE = { agent: 'UpDownSuporte.exe', admin: 'UpDownSuporteAdmin.exe' };
@@ -289,19 +297,36 @@ const machineName = id => { const m = data.machines.find(x => x.id === id); retu
 const adminName = id => data.admins.find(a => a.id === id)?.name || '—';
 const has = (q, ...vals) => !q || vals.some(v => String(v ?? '').toLowerCase().includes(q.toLowerCase()));
 const openTickets = () => data.tickets.filter(t => t.status !== 'fechado');
-const go = (t, extra) => { tab = t; Object.assign(ui, extra); render(); };
+const go = (t, extra) => { tab = t; Object.assign(ui, extra); render(); if (t === 'reports') loadReport(); };
+// ---------- reports (served from the tickets database) ----------
+const day = d => d.toISOString().slice(0, 10);
+let report = null, rFrom = day(new Date(Date.now() - 29 * 864e5)), rTo = day(new Date());
+async function loadReport() {
+  report = await api(`/reports?from=${rFrom}&to=${rTo}`);
+  render();
+}
+function dur(min) {
+  if (min == null) return '—';
+  return min < 60 ? `${Math.round(min)} min` : min < 1440 ? `${(min / 60).toFixed(1).replace('.', ',')} h` : `${(min / 1440).toFixed(1).replace('.', ',')} dias`;
+}
+async function exportCsv() {
+  const r = await fetch(`/api/reports/chamados.csv?from=${rFrom}&to=${rTo}`, { headers: { Authorization: 'Bearer ' + token } });
+  if (!r.ok) return toast('Erro ao exportar', 'bad');
+  const a = Object.assign(document.createElement('a'), { download: `chamados_${rFrom}_${rTo}.csv`, href: URL.createObjectURL(await r.blob()) });
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
 function pct(used, total) { return total ? Math.round(used / total * 100) : null; }
 function bar(p) { return p == null ? '' : `<div class="bar ${p > 90 ? 'xhi' : p > 75 ? 'hi' : ''}"><i style="width:${p}%"></i></div>`; }
 
 // ---------- render ----------
 const PAGES = {
   home: ['Visão geral', 'home'], machines: ['Máquinas', 'pc'], tickets: ['Chamados', 'ticket'],
-  users: ['Usuários', 'users'], admins: ['Técnicos', 'shield'], deploy: ['Implantação', 'rocket'],
+  reports: ['Relatórios', 'chart'], users: ['Usuários', 'users'], admins: ['Técnicos', 'shield'], deploy: ['Implantação', 'rocket'],
 };
 function render() {
   if (!token) return $('#app').innerHTML = `
     <div class="login">
-      <div class="art">${LOGO}<div><h2>Suporte remoto para toda a sua rede.</h2><p>Acompanhe as máquinas, atenda chamados e direcione atendimentos para os técnicos em tempo real.</p></div><span class="mut" style="color:#a9a1d8">UpDown Internet</span></div>
+      <div class="art">${LOGO}<div><h2>Suporte remoto para toda a sua rede.</h2><p>Acompanhe as máquinas, atenda chamados e direcione atendimentos para os técnicos em tempo real.</p></div></div>
       <div class="frm"><form onsubmit="login(event)">
         <h1>Entrar no painel</h1><p class="mut">Use seu login de administrador.</p>
         <label>Usuário<input name="u" required autofocus autocomplete="username"></label>
@@ -330,6 +355,9 @@ const tools = {
   tickets: () => `<div class="search">${I('search')}<input id="tq" placeholder="Buscar chamado…" value="${esc(ui.tq)}" oninput="ui.tq=this.value;render()"></div>`,
   users: () => `<div class="search">${I('search')}<input id="uq" placeholder="Buscar usuário…" value="${esc(ui.uq)}" oninput="ui.uq=this.value;render()"></div><button class="btn p" onclick="userForm()">${I('plus')} Novo usuário</button>`,
   admins: () => `<button class="btn p" onclick="adminForm()">${I('plus')} Novo técnico</button>`,
+  reports: () => `<label class="mut">De <input type="date" id="rf" value="${rFrom}" onchange="rFrom=this.value;loadReport()"></label>
+    <label class="mut">até <input type="date" id="rt" value="${rTo}" onchange="rTo=this.value;loadReport()"></label>
+    <button class="btn" onclick="exportCsv()">${I('download')} Exportar CSV</button>`,
 };
 
 const views = {
@@ -427,6 +455,29 @@ const views = {
       <td>${data.tickets.filter(t => t.assignedTo === a.id && t.status !== 'fechado').length}</td>
       <td><div class="acts"><button class="btn sm" onclick="pwd('${a.id}')">${I('key')} Trocar senha</button>${a.id !== me.id ? `<button class="btn ic d" title="Excluir" onclick="delAdmin('${a.id}')">${I('trash')}</button>` : ''}</div></td></tr>`).join('')}
     </tbody></table></div>`,
+
+  reports() {
+    if (!report) return '<p class="mut">Carregando…</p>';
+    const s = report.summary, n = v => v || 0;
+    const kpi = (v, l) => `<div class="card kpi" style="cursor:default"><div><div class="n">${v}</div><div class="l">${l}</div></div></div>`;
+    const max = Math.max(1, ...report.byDay.map(d => d.opened));
+    const table = (title, head, rows) => `<div class="card"><div class="hd"><h3>${title}</h3></div><table><thead><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr></thead>
+      <tbody>${rows.length ? rows.join('') : `<tr><td colspan="${head.length}" class="mut">Nenhum chamado no período.</td></tr>`}</tbody></table></div>`;
+    return `<div class="stack">
+      <div class="kpis">${kpi(n(s.total), 'Chamados abertos no período')}${kpi(`${n(s.closed)} <span class="mut" style="font-size:15px;font-weight:600">${s.total ? Math.round(n(s.closed) / s.total * 100) : 0}%</span>`, 'Resolvidos')}
+        ${kpi(dur(s.firstResponseMin), 'Tempo médio da 1ª resposta')}${kpi(dur(s.resolutionMin), 'Tempo médio de solução')}</div>
+      <div class="card"><div class="hd"><h3>Chamados por dia</h3><span class="sp"></span><span class="mut"><i class="lg a"></i> abertos <i class="lg b"></i> resolvidos</span></div>
+        <div class="bd"><div class="days">${report.byDay.map(d => `<div title="${d.day.split('-').reverse().join('/')}: ${d.opened} abertos, ${n(d.closed)} resolvidos">
+          <i style="height:${d.opened / max * 100}%"><b style="height:${d.opened ? n(d.closed) / d.opened * 100 : 0}%"></b></i><span>${d.day.slice(8)}/${d.day.slice(5, 7)}</span></div>`).join('') || '<p class="mut">Nenhum chamado no período.</p>'}</div></div></div>
+      <div class="two">
+        ${table('Por técnico', ['Técnico', 'Chamados', 'Resolvidos', '1ª resposta', 'Solução'], report.byTech.map(t => `<tr><td><b>${esc(t.name)}</b></td><td>${t.total}</td><td>${n(t.closed)}</td><td>${dur(t.firstResponseMin)}</td><td>${dur(t.resolutionMin)}</td></tr>`))}
+        ${table('Por status', ['Status', 'Chamados'], report.byStatus.map(t => `<tr><td><span class="pill ${t.status}">${STATUS[t.status] || esc(t.status)}</span></td><td>${t.n}</td></tr>`))}
+      </div>
+      <div class="two">
+        ${table('Usuários que mais abriram', ['Usuário', 'Chamados', 'Em aberto'], report.byUser.map(t => `<tr><td>${esc(t.name)}</td><td>${t.total}</td><td>${n(t.open)}</td></tr>`))}
+        ${table('Máquinas com mais chamados', ['Máquina', 'Chamados'], report.byMachine.map(t => `<tr><td>${esc(t.name)}</td><td>${t.total}</td></tr>`))}
+      </div></div>`;
+  },
 
   deploy: () => `<div class="stack" style="max-width:860px">
     <div class="card"><div class="hd"><h3>1. Arquivo de configuração</h3></div><div class="bd">

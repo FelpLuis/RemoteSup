@@ -92,12 +92,19 @@ A primeira versão com atualização automática precisa ser instalada à mão; 
 ## Identidade visual
 
 Paleta UpDown (`#1b0688`, `#2100cf`, `#00bff2`, `#c16ffd`, `#01017a`) no painel (`server/public/index.html`) e nos apps (`clients/common.py`, função `brand`).
-Símbolo em `server/public/favicon.svg` (favicon e logo do painel); ícone dos apps em `clients/assets/icon.png` / `icon.ico`.
-Para usar os arquivos oficiais da marca, substitua esses três arquivos mantendo os nomes.
+Logo (símbolo + "updown") em `server/public/logo.svg` (painel) e `clients/assets/logo.png` (cabeçalho dos apps, 34 px de altura, fundo transparente, texto claro);
+símbolo em `server/public/favicon.svg`; ícone dos apps em `clients/assets/icon.png` / `icon.ico`.
+Para usar os arquivos oficiais da marca, substitua esses arquivos mantendo os nomes (os .png/.ico entram no .exe no próximo build).
+
+## Chamados e relatórios
+
+Os chamados ficam num banco SQLite (`chamados.db`, ao lado do `data.json`; Node 22.13+). Na primeira execução os chamados antigos do `data.json` são migrados.
+O painel tem a página **Relatórios**: período, total/resolvidos, tempo médio de 1ª resposta e de solução, gráfico por dia, por técnico, status, usuário e máquina, e **Exportar CSV** (abre no Excel).
+Backup: copie `/opt/updown-suporte/chamados.db` (com o serviço parado, ou use `sqlite3 chamados.db ".backup copia.db"`).
 
 ## Limitações conhecidas
 
 - Somente o monitor principal; ~8 fps em JPEG (bom em rede local, pesado em internet lenta).
 - Ctrl+Alt+Del não pode ser enviado (use o menu Iniciar → Bloquear/Sair). Sessões RDP do PC não são atendidas, só a sessão do console.
 - Teclas mortas de acento (teclado ABNT) podem não funcionar no controle remoto; digite pelo chat ou use a área de transferência.
-- Banco em `server/data.json` (arquivo único) — suficiente para algumas centenas de máquinas.
+- Máquinas, usuários e chat em `server/data.json` (arquivo único) — suficiente para algumas centenas de máquinas. Chamados em SQLite.

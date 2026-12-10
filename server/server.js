@@ -6,12 +6,14 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { WebSocketServer } = require('ws');
+const { DatabaseSync } = require('node:sqlite');
 
 // settings: server/config.json (see config.example.json), environment variables override it
 const CFG_FILE = path.join(__dirname, 'config.json');
 const cfg = fs.existsSync(CFG_FILE) ? JSON.parse(fs.readFileSync(CFG_FILE, 'utf8')) : {};
 const PORT = process.env.PORT || cfg.port || 48080;
 const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data.json');
+const TICKETS_DB = process.env.TICKETS_DB || path.join(path.dirname(DATA_FILE), 'chamados.db');
 const ENROLL_KEY = process.env.ENROLL_KEY || cfg.enrollKey || 'troque-esta-chave';
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || cfg.adminPassword;
 // HTTPS turns on by itself when install.sh has created tls/cert.pem + tls/key.pem
@@ -34,10 +36,37 @@ for (const a of APPS) {
 let db = { admins: [], users: [], machines: [], tickets: [], chats: {}, sessions: {} };
 if (fs.existsSync(DATA_FILE)) db = { ...db, ...JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')) };
 function save() {
-  fs.writeFileSync(DATA_FILE + '.tmp', JSON.stringify(db, null, 1));
+  fs.writeFileSync(DATA_FILE + '.tmp', JSON.stringify({ ...db, tickets: undefined }, null, 1)); // tickets live in SQLite
   fs.renameSync(DATA_FILE + '.tmp', DATA_FILE); // atomic replace so a crash never leaves a half-written DB
 }
 const id = () => crypto.randomBytes(6).toString('hex');
+
+// tickets: SQLite database (chamados.db) so reports can query history; db.tickets is the in-memory working copy
+const sql = new DatabaseSync(TICKETS_DB);
+sql.exec(`PRAGMA journal_mode=WAL;
+CREATE TABLE IF NOT EXISTS tickets (id TEXT PRIMARY KEY, number INTEGER, machine_id TEXT, machine_name TEXT, user_id TEXT, user_name TEXT,
+  title TEXT, status TEXT, assigned_to TEXT, assigned_name TEXT, created_at TEXT, updated_at TEXT, first_response_at TEXT, closed_at TEXT);
+CREATE TABLE IF NOT EXISTS messages (ticket_id TEXT, idx INTEGER, author TEXT, side TEXT, text TEXT, at TEXT, PRIMARY KEY (ticket_id, idx));
+CREATE INDEX IF NOT EXISTS tickets_created ON tickets(created_at);`);
+const upTicket = sql.prepare(`INSERT OR REPLACE INTO tickets VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+const upMsg = sql.prepare(`INSERT OR IGNORE INTO messages VALUES (?,?,?,?,?,?)`);
+function saveTicket(t) {
+  const m = db.machines.find(x => x.id === t.machineId);
+  const firstReply = t.messages.find(x => x.side === 'admin')?.at || null;
+  sql.exec('BEGIN');
+  try {
+    upTicket.run(t.id, t.number, t.machineId, m?.alias || m?.info?.hostname || null, t.userId || null, db.users.find(u => u.id === t.userId)?.name || null,
+      t.title, t.status, t.assignedTo || null, db.admins.find(a => a.id === t.assignedTo)?.name || null, t.createdAt, t.updatedAt, firstReply, t.closedAt || null);
+    t.messages.forEach((x, i) => upMsg.run(t.id, i, x.from, x.side, x.text, x.at));
+    sql.exec('COMMIT');
+  } catch (e) { sql.exec('ROLLBACK'); throw e; }
+}
+function loadTickets() {
+  const msgs = {};
+  for (const r of sql.prepare('SELECT * FROM messages ORDER BY ticket_id, idx').all()) (msgs[r.ticket_id] ||= []).push({ from: r.author, text: r.text, side: r.side, at: r.at });
+  return sql.prepare('SELECT * FROM tickets ORDER BY number').all().map(r => ({ id: r.id, number: r.number, machineId: r.machine_id, userId: r.user_id,
+    title: r.title, status: r.status, assignedTo: r.assigned_to, createdAt: r.created_at, updatedAt: r.updated_at, closedAt: r.closed_at, messages: msgs[r.id] || [] }));
+}
 const now = () => new Date().toISOString();
 
 function hashPass(p, salt = crypto.randomBytes(16).toString('hex')) {
@@ -53,6 +82,12 @@ if (!db.admins.length) {
   save();
   console.log(`Admin inicial criado: admin / ${ADMIN_PASSWORD ? '(adminPassword)' : 'admin'} — troque a senha.`);
 }
+if (db.tickets.length && !sql.prepare('SELECT COUNT(*) n FROM tickets').get().n) { // one-time move from data.json
+  db.tickets.forEach(saveTicket);
+  save();
+  console.log(`${db.tickets.length} chamados migrados para ${TICKETS_DB}`);
+}
+db.tickets = loadTickets();
 
 // ---------- live state ----------
 // admin logins persist in the DB so a restart (e.g. Windows service restart) doesn't log everyone out
@@ -92,7 +127,7 @@ function addChat(machineId, from, text, side) {
 function ticketMessage(t, from, text, side) {
   t.messages.push({ from, text, side, at: now() });
   t.updatedAt = now();
-  save();
+  saveTicket(t);
   pushAgentState(t.machineId);
   notifyAdmins();
 }
@@ -245,17 +280,57 @@ app.post('/api/machines/:id/dispatch', (req, res) => {
 });
 
 // tickets
+const STATUSES = ['aberto', 'em_atendimento', 'fechado'];
 app.get('/api/tickets', (req, res) => res.json(db.tickets));
+
+// reports: ?from=YYYY-MM-DD&to=YYYY-MM-DD (by ticket creation date, inclusive)
+function period(q) {
+  const ok = d => /^\d{4}-\d{2}-\d{2}$/.test(d || '');
+  const to = ok(q.to) ? q.to : now().slice(0, 10);
+  const from = ok(q.from) ? q.from : new Date(Date.parse(to) - 29 * DAY).toISOString().slice(0, 10);
+  return [from, to + 'T99']; // 'T99' sorts after any time on the last day
+}
+const MIN = (a, b) => `(julianday(${b}) - julianday(${a})) * 1440`;
+app.get('/api/reports', (req, res) => {
+  const p = period(req.query), W = 'WHERE created_at >= ? AND created_at <= ?';
+  const q = (s, ...a) => sql.prepare(s).all(...p, ...a);
+  res.json({
+    from: p[0], to: p[1].slice(0, 10),
+    summary: q(`SELECT COUNT(*) total, SUM(status='fechado') closed, SUM(status!='fechado') open, SUM(assigned_to IS NULL AND status!='fechado') unassigned,
+      AVG(${MIN('created_at', 'first_response_at')}) firstResponseMin, AVG(${MIN('created_at', 'closed_at')}) resolutionMin FROM tickets ${W}`)[0],
+    byStatus: q(`SELECT status, COUNT(*) n FROM tickets ${W} GROUP BY status`),
+    byTech: q(`SELECT COALESCE(assigned_name, '(sem responsável)') name, COUNT(*) total, SUM(status='fechado') closed,
+      AVG(${MIN('created_at', 'first_response_at')}) firstResponseMin, AVG(${MIN('created_at', 'closed_at')}) resolutionMin FROM tickets ${W} GROUP BY 1 ORDER BY total DESC`),
+    byUser: q(`SELECT COALESCE(user_name, '(sem usuário)') name, COUNT(*) total, SUM(status!='fechado') open FROM tickets ${W} GROUP BY 1 ORDER BY total DESC LIMIT 20`),
+    byMachine: q(`SELECT COALESCE(machine_name, machine_id) name, COUNT(*) total FROM tickets ${W} GROUP BY 1 ORDER BY total DESC LIMIT 20`),
+    byDay: q(`SELECT substr(created_at,1,10) day, COUNT(*) opened, SUM(status='fechado') closed FROM tickets ${W} GROUP BY 1 ORDER BY 1`),
+  });
+});
+const csvCell = v => v == null ? '' : /[";\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v);
+app.get('/api/reports/chamados.csv', (req, res) => {
+  const rows = sql.prepare(`SELECT number, title, status, user_name, machine_name, assigned_name, created_at, first_response_at, closed_at,
+    ROUND(${MIN('created_at', 'closed_at')}) resolution_min, (SELECT COUNT(*) FROM messages WHERE ticket_id = id) messages
+    FROM tickets WHERE created_at >= ? AND created_at <= ? ORDER BY number`).all(...period(req.query));
+  const head = ['Número', 'Assunto', 'Status', 'Usuário', 'Máquina', 'Responsável', 'Aberto em', 'Primeira resposta', 'Fechado em', 'Tempo de solução (min)', 'Mensagens'];
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="chamados.csv"');
+  res.send('\ufeff' + [head, ...rows.map(Object.values)].map(r => r.map(csvCell).join(';')).join('\r\n')); // BOM + ';' so Excel pt-BR opens it right
+});
 app.put('/api/tickets/:id', (req, res) => {
   const t = find('tickets', req, res); if (!t) return;
-  if (req.body.status) t.status = req.body.status;
+  if (req.body.status && !STATUSES.includes(req.body.status)) return res.status(400).json({ error: 'Status inválido' });
+  if (req.body.status) {
+    if (req.body.status === 'fechado' && t.status !== 'fechado') t.closedAt = now();
+    if (req.body.status !== 'fechado') t.closedAt = null;
+    t.status = req.body.status;
+  }
   if ('assignedTo' in req.body) {
     t.assignedTo = req.body.assignedTo || null;
     if (t.assignedTo) [...adminSockets].filter(w => w.adminId === t.assignedTo)
       .forEach(w => send(w, { type: 'dispatch', machineId: t.machineId, ticketId: t.id, by: adminName(req.adminId) }));
   }
   t.updatedAt = now();
-  save();
+  saveTicket(t);
   pushAgentState(t.machineId);
   notifyAdmins();
   res.json({ ok: true });
