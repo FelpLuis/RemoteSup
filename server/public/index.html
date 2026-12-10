@@ -254,7 +254,7 @@ function modal({ title, text = '', fields = [], ok = 'Salvar', danger = false })
     const form = $('#dlg form');
     form.onsubmit = e => { e.preventDefault(); close(Object.fromEntries(new FormData(form))); };
     $('#dlg [data-x]').onclick = $('#dlg .scrim').onclick = () => close(null);
-    form.onkeydown = e => e.key === 'Escape' && close(null);
+    form.onkeydown = e => { if (e.key === 'Escape') close(null); };  // must not return false: that cancels every keystroke
     (form.querySelector('input, select, textarea') || form.querySelector('.btn:last-child')).focus();
   });
 }
