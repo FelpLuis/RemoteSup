@@ -93,7 +93,7 @@ A primeira versão com atualização automática precisa ser instalada à mão; 
 
 - **Painel**: cria usuários e administradores, vincula usuário ↔ máquina, vê dados das máquinas (SO, CPU, RAM, disco, IP, online), atende chamados (responder, status, responsável) e **direciona** uma máquina/chamado para o app de um técnico (abre um aviso "Conectar agora?" no app dele).
 - **App admin**: lista de máquinas (duplo clique conecta), controle remoto com mouse/teclado, chat, envio de arquivo (vai para `Downloads\RemoteSup` do usuário), chamados (assumir, responder, fechar, conectar à máquina).
-- **App usuário**: abas Início / Chat / Chamados. Quando um técnico conecta, aparece uma faixa vermelha e o botão **Encerrar acesso remoto**. Fechar a janela só minimiza.
+- **App usuário**: Início / Chat / Chamados. Quando um técnico conecta, aparece uma faixa vermelha com o botão **Encerrar acesso**. Inicia com o Windows direto no ícone da bandeja (ao lado do relógio); fechar a janela só a esconde lá. Não há opção de sair: o app roda como SYSTEM (usuário comum não consegue finalizar) e o serviço o reabre em segundos se ele cair.
 
 ## Identidade visual
 

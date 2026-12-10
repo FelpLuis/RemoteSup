@@ -155,8 +155,32 @@ def asset(name):
     return os.path.join(getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__))), "assets", name)
 
 
+_imgs = []  # PhotoImages used by ttk styles; Tk drops images nobody references
+
+
+def rounded(w, h, r, fill, outline=None, corner=None):
+    """Anti-aliased rounded rectangle as a PhotoImage. corner: color behind the corners (None = transparent)."""
+    from PIL import Image, ImageDraw, ImageTk
+    ss = 4  # draw big and shrink: smooth corners
+    im = Image.new("RGBA", (w * ss, h * ss), corner or (0, 0, 0, 0))
+    ImageDraw.Draw(im).rounded_rectangle((0, 0, w * ss - 1, h * ss - 1), r * ss, fill=fill, outline=outline, width=ss if outline else 0)
+    img = ImageTk.PhotoImage(im.resize((w, h), Image.LANCZOS))
+    _imgs.append(img)
+    return img
+
+
+def _element(st, name, r, states, **kw):
+    """ttk image element stretched 9-slice style; states: [(statespec or '', fill, outline)], the first is the default."""
+    size = 2 * r + 4
+    imgs = [(spec, rounded(size, size, r, fill, line, kw.get("corner"))) for spec, fill, line in states]
+    st.element_create(name, "image", imgs[0][1], *[(spec, img) for spec, img in imgs[1:]], border=r + 1, padding=3, sticky="nsew")  # padding: inner room, separate from the stretch border
+
+
 def style(root):
-    """Window icon + dark ttk theme. Safe to call once per root."""
+    """Window icon + dark ttk theme with rounded buttons, fields and cards. Safe to call once per root.
+
+    Rounded corners are transparent: ttk paints the style's background behind them, so widgets that sit on a
+    card use the "C." variant of a style (C.TButton, C.Accent.TButton, C.TEntry...)."""
     import tkinter as tk
     from tkinter import ttk
 
@@ -169,27 +193,63 @@ def style(root):
                  ("*TCombobox*Listbox.font", (FONT, 10)), ("*Text.insertBackground", TXT)):
         root.option_add(k, v)
     st = ttk.Style(root)
+    if "UD.btn" in st.element_names():
+        return st  # second root/toplevel: theme already built
     st.theme_use("clam")
     st.configure(".", background=BG, foreground=TXT, fieldbackground=SOFT, font=(FONT, 10), bordercolor=LINE, insertcolor=TXT,
                  lightcolor=LINE, darkcolor=LINE, troughcolor=SOFT, focuscolor=CYAN, selectbackground=BLUE, selectforeground="white")
-    # buttons: TButton (primary), Accent (cyan call to action), Ghost (outline), Danger
-    st.configure("TButton", background=BLUE, foreground="white", borderwidth=0, padding=(16, 8), font=(FONT, 10, "bold"))
-    st.map("TButton", background=[("disabled", "#2c2870"), ("pressed", DEEP), ("active", "#3a1df0")], foreground=[("disabled", MUTED)])
-    st.configure("Accent.TButton", background=CYAN, foreground="#04112b", padding=(18, 8))
-    st.map("Accent.TButton", background=[("disabled", "#1d4f63"), ("pressed", "#0098c2"), ("active", "#3fd3ff")])
-    st.configure("Ghost.TButton", background=CARD, foreground=TXT, borderwidth=1, bordercolor=LINE, padding=(14, 7), font=(FONT, 10))
-    st.map("Ghost.TButton", background=[("pressed", SEL), ("active", HOVER)], foreground=[("disabled", MUTED)], bordercolor=[("active", "#4a42a8")])
-    st.configure("Danger.TButton", background=CARD, foreground="#ff8a8a", borderwidth=1, bordercolor="#5c2440", padding=(14, 7), font=(FONT, 10))
-    st.map("Danger.TButton", background=[("pressed", "#3a1222"), ("active", "#2a1030")])
-    st.configure("TEntry", padding=(10, 7), fieldbackground=SOFT, foreground=TXT, bordercolor=LINE, lightcolor=SOFT, darkcolor=SOFT)
-    st.map("TEntry", bordercolor=[("focus", CYAN)], lightcolor=[("focus", CYAN)])
-    st.configure("TCombobox", padding=(8, 5), arrowsize=14, fieldbackground=SOFT, background=CARD, foreground=TXT, arrowcolor=CYAN)
-    st.map("TCombobox", fieldbackground=[("readonly", SOFT)], foreground=[("readonly", TXT)], bordercolor=[("focus", CYAN)],
-           selectbackground=[("readonly", SOFT)], selectforeground=[("readonly", TXT)])
+    # buttons: TButton (primary), Accent (cyan call to action), Ghost (outline), Danger; focus gets a cyan ring
+    label = [("Button.padding", {"sticky": "nsew", "children": [("Button.label", {"sticky": "nsew"})]})]
+    for name, normal, hover, pressed, line, fg in (
+            ("TButton", BLUE, "#3a1df0", DEEP, None, "white"),
+            ("Accent.TButton", CYAN, "#3fd3ff", "#0098c2", None, "#04112b"),
+            ("Ghost.TButton", CARD, HOVER, SEL, LINE, TXT),
+            ("Danger.TButton", CARD, "#2a1030", "#3a1222", "#5c2440", "#ff8a8a")):
+        el = "UD." + name.split(".")[0].lower() if "." in name else "UD.btn"
+        _element(st, el, 10, [("", normal, line), ("disabled", "#2c2870" if not line else CARD, line or "#2c2870"), ("pressed", pressed, line),
+                             ("active", hover, "#4a42a8" if line else None), ("focus", normal, CYAN)])
+        st.layout(name, [(el, {"sticky": "nsew", "children": label})])
+        st.configure(name, foreground=fg, background=BG, padding=(16, 6), font=(FONT, 10, "bold" if not line else "normal"))
+        st.map(name, foreground=[("disabled", MUTED)])
+        st.configure("C." + name, background=CARD)
+        st.configure("S." + name, background=SIDE)
+    # text fields
+    _element(st, "UD.field", 10, [("", SOFT, LINE), ("focus", SOFT, CYAN), ("disabled", BG, LINE)])
+    st.layout("TEntry", [("UD.field", {"sticky": "nsew", "children": [("Entry.padding", {"sticky": "nsew", "children": [("Entry.textarea", {"sticky": "nsew"})]})]})])
+    st.configure("TEntry", padding=(10, 6), background=BG, foreground=TXT)
+    st.configure("C.TEntry", background=CARD)
+    for bg, prefix in ((BG, ""), (CARD, "C.")):  # opaque corners: the arrow box needs background=SOFT
+        el = f"UD.{prefix}combo"
+        _element(st, el, 10, [("", SOFT, LINE), ("focus", SOFT, CYAN)], corner=bg)
+        st.layout(prefix + "TCombobox", [(el, {"sticky": "nsew", "children": [
+            ("Combobox.downarrow", {"side": "right", "sticky": "ns"}),
+            ("Combobox.padding", {"sticky": "nsew", "children": [("Combobox.textarea", {"sticky": "nsew"})]})]})])
+        st.configure(prefix + "TCombobox", padding=(10, 4, 6, 4), arrowsize=14, background=SOFT, fieldbackground=SOFT, foreground=TXT,
+                     arrowcolor=CYAN, bordercolor=SOFT, lightcolor=SOFT, darkcolor=SOFT)
+        st.map(prefix + "TCombobox", fieldbackground=[("readonly", SOFT)], foreground=[("readonly", TXT)], background=[("active", SOFT)],
+               selectbackground=[("readonly", SOFT)], selectforeground=[("readonly", TXT)])
     st.configure("TCheckbutton", background=BG, foreground=TXT, indicatorbackground=SOFT, indicatorforeground=CYAN)
     st.map("TCheckbutton", background=[("active", BG)], indicatorbackground=[("selected", SOFT)])
     st.configure("Card.TCheckbutton", background=CARD)
     st.map("Card.TCheckbutton", background=[("active", CARD)])
+    # surfaces: Round (card on the page), Hover (card under the mouse), Soft (chat area), nav items, pills, bubbles
+    for el, r, fill, line in (("UD.card", 14, CARD, LINE), ("UD.hover", 14, HOVER, "#4a42a8"), ("UD.soft", 14, SOFT, LINE),
+                              ("UD.navon", 10, SEL, None), ("UD.navhover", 10, HOVER, None), ("UD.alert", 12, BAD, None)):
+        _element(st, el, r, [("", fill, line)])
+    for name, el, bg in (("Round.TFrame", "UD.card", BG), ("Hover.TFrame", "UD.hover", BG), ("Soft.TFrame", "UD.soft", BG),
+                         ("C.Soft.TFrame", "UD.soft", CARD), ("NavOn.TFrame", "UD.navon", SIDE), ("NavHover.TFrame", "UD.navhover", SIDE),
+                         ("Alert.TFrame", "UD.alert", BG)):
+        st.layout(name, [(el, {"sticky": "nsew"})])
+        st.configure(name, background=bg)
+    st.configure("Nav.TFrame", background=SIDE)
+    for kind, (bg, fg) in StatusPill.COLORS.items():
+        _element(st, "UD.pill" + kind, 11, [("", bg, None)])
+        st.layout(kind + ".Pill.TLabel", [("UD.pill" + kind, {"sticky": "nsew", "children": [("Label.padding", {"sticky": "nsew", "children": [("Label.label", {"sticky": "nsew"})]})]})])
+        st.configure(kind + ".Pill.TLabel", background=SIDE, foreground=fg, padding=(9, 2), font=(FONT, 9, "bold"))
+    for name, fill, line, fg in (("Me", BLUE, "#4a35ff", "white"), ("Them", "#1b1852", LINE, TXT)):
+        _element(st, "UD." + name.lower(), 14, [("", fill, line)])
+        st.layout(name + ".Bubble.TLabel", [("UD." + name.lower(), {"sticky": "nsew", "children": [("Label.padding", {"sticky": "nsew", "children": [("Label.label", {"sticky": "nsew"})]})]})])
+        st.configure(name + ".Bubble.TLabel", background=SOFT, foreground=fg, padding=(12, 6), font=(FONT, 10))
     st.configure("TFrame", background=BG)
     st.configure("Card.TFrame", background=CARD)
     st.configure("TLabel", background=BG, foreground=TXT)
@@ -198,13 +258,15 @@ def style(root):
     st.configure("CardMuted.TLabel", background=CARD, foreground=MUTED, font=(FONT, 9))
     st.configure("Title.TLabel", background=CARD, foreground=TXT, font=(FONT, 16, "bold"))
     st.configure("H.TLabel", background=CARD, foreground=TXT, font=(FONT, 11, "bold"))
-    st.configure("Treeview", rowheight=36, background=CARD, fieldbackground=CARD, foreground=TXT, borderwidth=0, font=(FONT, 10))
-    st.configure("Treeview.Heading", background=SOFT, foreground=MUTED, relief="flat", borderwidth=0, padding=(10, 8), font=(FONT, 8, "bold"))
-    st.map("Treeview.Heading", background=[("active", HOVER)])
+    st.configure("Treeview", rowheight=38, background=CARD, fieldbackground=CARD, foreground=TXT, borderwidth=0, font=(FONT, 10))
+    st.configure("Treeview.Heading", background=CARD, foreground=MUTED, relief="flat", borderwidth=0, padding=(10, 10), font=(FONT, 8, "bold"))
+    st.map("Treeview.Heading", background=[("active", CARD)])
     st.map("Treeview", background=[("selected", SEL)], foreground=[("selected", CYAN)])
     st.layout("Treeview", [("Treeview.treearea", {"sticky": "nswe"})])  # no sunken border
-    st.configure("Vertical.TScrollbar", background=LINE, bordercolor=SOFT, arrowsize=0, troughcolor=SOFT, gripcount=0, lightcolor=LINE, darkcolor=LINE)
-    st.map("Vertical.TScrollbar", background=[("active", "#3d3690")])
+    # slim rounded scrollbar thumb
+    _element(st, "UD.thumb", 4, [("", LINE, None), ("active", "#3d3690", None)])
+    st.layout("Vertical.TScrollbar", [("Vertical.Scrollbar.trough", {"sticky": "ns", "children": [("UD.thumb", {"expand": "1", "sticky": "nswe"})]})])
+    st.configure("Vertical.TScrollbar", troughcolor=SOFT, bordercolor=SOFT, lightcolor=SOFT, darkcolor=SOFT, gripcount=0, arrowsize=10, width=10)
     return st
 
 
@@ -253,15 +315,14 @@ class StatusPill:
     COLORS = {"ok": ("#0d2b22", "#4ade80"), "bad": ("#33101c", "#f87171"), "warn": ("#2f2410", "#fbbf24")}
 
     def __init__(self, parent, bg=SIDE, **pack):
-        import tkinter as tk
-        self.w = tk.Label(parent, font=(FONT, 9, "bold"), padx=10, pady=4, bd=0)
+        from tkinter import ttk
+        self.w = ttk.Label(parent, style="ok.Pill.TLabel")
         self.w.pack(**(pack or {"side": "right", "padx": 12}))
         self.text, self.kind, self.small = "", "ok", False
 
     def set(self, text, kind="ok"):
         self.text, self.kind = text, kind
-        bg, fg = self.COLORS[kind]
-        self.w.config(text="●" if self.small else "●  " + text, bg=bg, fg=fg)
+        self.w.config(text="●" if self.small else "●  " + text, style=kind + ".Pill.TLabel")
 
     def compact(self, small):
         if small != self.small:
@@ -279,53 +340,64 @@ def clickable(widgets, command, hover=None):
             w.bind("<Leave>", lambda e: hover(False))
 
 
-def card(parent, **pack):
-    """Dark surface panel with a thin border; returns the inner frame."""
+def card(parent, bg=CARD, **pack):
+    """Rounded dark panel; returns the inner frame (its .outer is the rounded frame to pack/grid)."""
     import tkinter as tk
-    outer = tk.Frame(parent, bg=LINE, bd=0)
-    outer.pack(**pack)
-    inner = tk.Frame(outer, bg=CARD)
-    inner.pack(fill="both", expand=True, padx=1, pady=1)
+    from tkinter import ttk
+    outer = ttk.Frame(parent, style="Round.TFrame", padding=7)
+    if pack:
+        outer.pack(**pack)
+    inner = tk.Frame(outer, bg=bg)
+    inner.pack(fill="both", expand=True)
     inner.outer = outer
     return inner
 
 
-def tile(parent, icon, title, text, command, accent=CYAN):
-    """Large clickable action card (icon, title, description)."""
+def chip(parent, icon, color, bg=CARD, size=44):
+    """Icon on a soft rounded tile of its accent color."""
     import tkinter as tk
-    box = tk.Frame(parent, bg=LINE)
-    inner = tk.Frame(box, bg=CARD)
-    inner.pack(fill="both", expand=True, padx=1, pady=1)
-    bar = tk.Frame(inner, bg=accent, width=3)
-    bar.pack(side="left", fill="y")
-    ic = tk.Label(inner, text=icon_char(icon), bg=CARD, fg=accent, font=icon_font(18))
-    ic.pack(side="left", padx=(16, 10), pady=16, anchor="n")
-    col = tk.Frame(inner, bg=CARD)
-    col.pack(side="left", fill="both", expand=True, pady=14, padx=(0, 14))
+    rgb = [int(color[i:i + 2], 16) for i in (1, 3, 5)]
+    img = rounded(size, size, 12, (*rgb, 46))  # ~18% of the accent over whatever is behind
+    lb = tk.Label(parent, image=img, text=icon_char(icon), compound="center", fg=color, bg=bg, font=icon_font(16), bd=0)
+    lb.image = img
+    return lb
+
+
+def tile(parent, icon, title, text, command, accent=CYAN):
+    """Large clickable action card (icon chip, title, description); lights up under the mouse."""
+    import tkinter as tk
+    from tkinter import ttk
+    box = ttk.Frame(parent, style="Round.TFrame", padding=10)
+    ic = chip(box, icon, accent)
+    ic.pack(side="left", padx=(8, 14), pady=8, anchor="n")
+    col = tk.Frame(box, bg=CARD)
+    col.pack(side="left", fill="both", expand=True, pady=8, padx=(0, 8))
     t = tk.Label(col, text=title, bg=CARD, fg=TXT, font=(FONT, 11, "bold"), anchor="w")
     t.pack(fill="x")
     d = tk.Label(col, text=text, bg=CARD, fg=MUTED, font=(FONT, 9), anchor="w", justify="left", wraplength=220)
-    d.pack(fill="x")
-    parts = (inner, ic, col, t, d)
+    d.pack(fill="x", pady=(2, 0))
+    arrow = tk.Label(box, text="›", bg=CARD, fg=MUTED, font=(FONT, 18))
+    arrow.pack(side="right", padx=(0, 8))
+    parts = (ic, col, t, d, arrow)
 
     def hover(on):
+        box.config(style="Hover.TFrame" if on else "Round.TFrame")
         for w in parts:
             w.config(bg=HOVER if on else CARD)
-        box.config(bg=accent if on else LINE)
-    clickable(parts, command, hover)
+        arrow.config(fg=accent if on else MUTED)
+    clickable((box, *parts), command, hover)
     box.wrap = d
     return box
 
 
 def stat(parent, label, color=CYAN):
-    """Small metric card; returns (frame, set_value)."""
+    """Small rounded metric card; returns (frame, set_value)."""
     import tkinter as tk
-    box = tk.Frame(parent, bg=LINE)
-    inner = tk.Frame(box, bg=CARD)
-    inner.pack(fill="both", expand=True, padx=1, pady=1)
-    v = tk.Label(inner, text="0", bg=CARD, fg=color, font=(FONT, 20, "bold"), anchor="w")
-    v.pack(fill="x", padx=16, pady=(10, 0))
-    tk.Label(inner, text=label.upper(), bg=CARD, fg=MUTED, font=(FONT, 8, "bold"), anchor="w").pack(fill="x", padx=16, pady=(0, 12))
+    from tkinter import ttk
+    box = ttk.Frame(parent, style="Round.TFrame", padding=(16, 10))
+    v = tk.Label(box, text="0", bg=CARD, fg=color, font=(FONT, 22, "bold"), anchor="w")
+    v.pack(fill="x")
+    tk.Label(box, text=label.upper(), bg=CARD, fg=MUTED, font=(FONT, 8, "bold"), anchor="w").pack(fill="x", pady=(0, 2))
     return box, lambda n: v.config(text=str(n))
 
 
@@ -336,8 +408,9 @@ def icon_font(size=13):
     global _icon_font
     if _icon_font is None:
         import tkinter.font as tkf
-        _icon_font = "Segoe MDL2 Assets" in tkf.families()
-    return ("Segoe MDL2 Assets", size) if _icon_font else (FONT, size)
+        fams = set(tkf.families())
+        _icon_font = next((f for f in ("Segoe Fluent Icons", "Segoe MDL2 Assets") if f in fams), "")
+    return (_icon_font, size) if _icon_font else (FONT, size)
 
 
 def icon_char(name):
@@ -395,19 +468,18 @@ class Shell:
 
     def page(self, key, title, icon, subtitle=""):
         import tkinter as tk
-        item = tk.Frame(self.nav, bg=SIDE)
-        item.pack(fill="x", padx=10, pady=2)
-        ind = tk.Frame(item, bg=SIDE, width=3)
-        ind.pack(side="left", fill="y")
-        ic = tk.Label(item, text=icon_char(icon), bg=SIDE, fg=MUTED, font=icon_font(13), width=2)
-        ic.pack(side="left", padx=(12, 8), pady=10)
+        from tkinter import ttk
+        item = ttk.Frame(self.nav, style="Nav.TFrame", padding=(4, 0))
+        item.pack(fill="x", padx=12, pady=2)
+        ic = tk.Label(item, text=icon_char(icon), bg=SIDE, fg=MUTED, font=icon_font(14), width=2)
+        ic.pack(side="left", padx=(8, 8), pady=10)
         tx = tk.Label(item, text=title, bg=SIDE, fg=MUTED, font=(FONT, 10, "bold"), anchor="w")
         tx.pack(side="left", fill="x", expand=True)
-        bd = tk.Label(item, text="", bg=SIDE, fg="#04112b", font=(FONT, 8, "bold"), padx=6)
+        bd = ttk.Label(item, text="", style="warn.Pill.TLabel")
         body = tk.Frame(self.content, bg=BG)
         actions = tk.Frame(self.actions, bg=BG)
-        p = self.pages[key] = {"item": item, "ind": ind, "ic": ic, "tx": tx, "bd": bd, "body": body, "actions": actions,
-                               "title": title, "subtitle": subtitle, "badge": ""}
+        self.pages[key] = {"item": item, "ic": ic, "tx": tx, "bd": bd, "body": body, "actions": actions,
+                           "title": title, "subtitle": subtitle, "badge": ""}
         clickable((item, ic, tx, bd), lambda: self.select(key), lambda on: self._paint(key, on))
         if self.current is None:
             self.select(key)
@@ -415,10 +487,10 @@ class Shell:
 
     def _paint(self, key, hover=False):
         p, on = self.pages[key], key == self.current
+        p["item"].config(style="NavOn.TFrame" if on else "NavHover.TFrame" if hover else "Nav.TFrame")
         bg = SEL if on else HOVER if hover else SIDE
-        for w in (p["item"], p["ic"], p["tx"]):
+        for w in (p["ic"], p["tx"]):
             w.config(bg=bg)
-        p["ind"].config(bg=CYAN if on else bg)
         p["ic"].config(fg=CYAN if on else TXT if hover else MUTED)
         p["tx"].config(fg="white" if on or hover else MUTED)
 
@@ -441,10 +513,12 @@ class Shell:
 
     def _head(self, width):
         """Page buttons go under the title when they would take more than half the width."""
-        self.actions.update_idletasks()
-        under = self.actions.winfo_reqwidth() > width * 0.5
+        acts = self.pages[self.current]["actions"] if self.current else self.actions
+        acts.update_idletasks()
+        need = acts.winfo_reqwidth() if acts.winfo_children() else 0  # Tk keeps an emptied frame's old size
+        under = need > width * 0.5
         self.actions.pack_configure(side="bottom" if under else "right", anchor="w", pady=(10, 0) if under else 0)
-        self.subtitle.config(wraplength=max(150, width - 70 - (0 if under else self.actions.winfo_reqwidth())), justify="left")
+        self.subtitle.config(wraplength=max(150, width - 70 - (0 if under else need)), justify="left")
 
     def set_subtitle(self, key, text):
         self.pages[key]["subtitle"] = text
@@ -452,11 +526,12 @@ class Shell:
             self.subtitle.config(text=text)
 
     def badge(self, key, text):
+        """Count pill next to a nav item; "●" is an unread dot."""
         p = self.pages[key]
         p["badge"] = str(text or "")
         if p["badge"]:
-            p["bd"].config(text=p["badge"], bg=CYAN if p["badge"] != "●" else SIDE, fg="#04112b" if p["badge"] != "●" else LILAC)
-            p["bd"].pack(side="right", padx=(0, 10))
+            p["bd"].config(text=p["badge"], style=("warn" if p["badge"] != "●" else "bad") + ".Pill.TLabel", padding=(5, 0))
+            p["bd"].pack(side="right", padx=(0, 8))
         else:
             p["bd"].pack_forget()
 
@@ -499,10 +574,10 @@ def stripe(tree):
 class ChatView:
     """Scrollable conversation with real bubbles: mine on the right (blue), theirs on the left."""
 
-    def __init__(self, parent, empty="Nenhuma mensagem ainda"):
+    def __init__(self, parent, empty="Nenhuma mensagem ainda", bg=BG):
         import tkinter as tk
         from tkinter import ttk
-        self.frame = tk.Frame(parent, bg=SOFT, highlightthickness=1, highlightbackground=LINE)
+        self.frame = ttk.Frame(parent, style="C.Soft.TFrame" if bg == CARD else "Soft.TFrame", padding=(4, 6))
         self.text = tk.Text(self.frame, height=4, bg=SOFT, fg=TXT, bd=0, highlightthickness=0, state="disabled", cursor="arrow", padx=14, pady=12,
                             wrap="word", font=(FONT, 10))
         sb = ttk.Scrollbar(self.frame, orient="vertical", command=self.text.yview)
@@ -549,10 +624,9 @@ class ChatView:
             self.text.delete("1.0", "end")
         self.count += 1
         mine = side == "me"
+        from tkinter import ttk
         box = tk.Frame(self.text, bg=SOFT)
-        bub = tk.Label(box, text=text, justify="left", anchor="w", wraplength=self._wrap(), font=(FONT, 10), padx=14, pady=8,
-                       bg=BLUE if mine else "#1b1852", fg="white" if mine else TXT,
-                       highlightthickness=1, highlightbackground="#4a35ff" if mine else LINE)
+        bub = ttk.Label(box, text=text, justify="left", wraplength=self._wrap(), style="Me.Bubble.TLabel" if mine else "Them.Bubble.TLabel")
         bub.pack(anchor="e" if mine else "w")
         meta = tk.Label(box, text=" · ".join(x for x in (who, when) if x), font=(FONT, 8), fg=MUTED, bg=SOFT)
         meta.pack(anchor="e" if mine else "w", pady=(3, 0))
@@ -573,12 +647,13 @@ def entry_row(parent, on_send, label="Enviar", bg=BG):
     """Message composer: entry + send button."""
     import tkinter as tk
     from tkinter import ttk
+    c = "C." if bg == CARD else ""
     row = tk.Frame(parent, bg=bg)
     row.pack(fill="x", pady=(10, 0))
-    e = ttk.Entry(row)
-    e.pack(side="left", fill="x", expand=True, ipady=2)
+    e = ttk.Entry(row, style=c + "TEntry")
+    e.pack(side="left", fill="x", expand=True)
     e.bind("<Return>", lambda _: on_send())
-    ttk.Button(row, text=label, command=on_send).pack(side="left", padx=(8, 0))
+    ttk.Button(row, text=label, style=c + "TButton", command=on_send).pack(side="left", padx=(8, 0), fill="y")
     return e
 
 

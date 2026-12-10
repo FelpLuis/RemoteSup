@@ -146,3 +146,46 @@ def single_instance():
     except Exception:  # access denied: it exists and belongs to the SYSTEM-run agent
         return False
     return win32api.GetLastError() != 183  # ERROR_ALREADY_EXISTS
+
+
+def tray(on_click, icon_path, tip="UpDown Suporte"):
+    """Notification-area icon (no exit option). on_click runs on the tray thread. Returns an Event set once the icon shows."""
+    import ctypes
+    import win32gui
+
+    shown = threading.Event()
+    cb = win32con.WM_USER + 20
+    created = win32gui.RegisterWindowMessage("TaskbarCreated")  # Explorer restarted: add the icon again
+
+    def add(hwnd):
+        try:
+            hicon = win32gui.LoadImage(0, icon_path, win32con.IMAGE_ICON, 0, 0, win32con.LR_LOADFROMFILE | win32con.LR_DEFAULTSIZE)
+        except Exception:
+            hicon = win32gui.LoadIcon(0, win32con.IDI_APPLICATION)
+        try:
+            win32gui.Shell_NotifyIcon(win32gui.NIM_ADD, (hwnd, 0, win32gui.NIF_ICON | win32gui.NIF_MESSAGE | win32gui.NIF_TIP, cb, hicon, tip))
+            shown.set()
+        except Exception:  # taskbar not up yet (right after logon): TaskbarCreated brings us back
+            pass
+
+    def proc(hwnd, msg, wp, lp):
+        if msg == cb and lp in (win32con.WM_LBUTTONUP, win32con.WM_LBUTTONDBLCLK, win32con.WM_RBUTTONUP):
+            on_click()
+            return 0
+        if msg == created:
+            add(hwnd)
+            return 0
+        return win32gui.DefWindowProc(hwnd, msg, wp, lp)
+
+    def run():
+        wc = win32gui.WNDCLASS()
+        wc.lpfnWndProc, wc.lpszClassName, wc.hInstance = proc, "UpDownSuporteTray", win32api.GetModuleHandle(None)
+        hwnd = win32gui.CreateWindow(win32gui.RegisterClass(wc), "UpDown Suporte", 0, 0, 0, 0, 0, 0, 0, wc.hInstance, None)
+        # this process runs as SYSTEM; let Explorer (lower integrity) deliver clicks and TaskbarCreated (UIPI)
+        for m in (cb, created):
+            ctypes.windll.user32.ChangeWindowMessageFilterEx(hwnd, m, 1, None)
+        add(hwnd)
+        win32gui.PumpMessages()
+
+    threading.Thread(target=run, daemon=True).start()
+    return shown

@@ -85,14 +85,14 @@ def login_dialog(root):
     vals, result = {}, {}
     for k, label in (("username", "Usuário"), ("password", "Senha"), ("server", "Servidor")):
         ttk.Label(inner, text=label, style="Card.TLabel", font=(FONT, 9, "bold")).pack(anchor="w")
-        vals[k] = ttk.Entry(inner, width=38, show="•" if k == "password" else "")
+        vals[k] = ttk.Entry(inner, width=38, show="•" if k == "password" else "", style="C.TEntry")
         vals[k].insert(0, prefs.get(k, ""))
         vals[k].pack(fill="x", pady=(3, 12))
     keep = tk.BooleanVar(value=True)
     ttk.Checkbutton(inner, text="Manter conectado", variable=keep, style="Card.TCheckbutton").pack(anchor="w")
     err = ttk.Label(inner, text="", style="Card.TLabel", foreground=BAD, wraplength=300)
     err.pack(anchor="w", pady=(8, 0))
-    btn = ttk.Button(inner, text="Entrar")
+    btn = ttk.Button(inner, text="Entrar", style="C.TButton")
     btn.pack(fill="x", pady=(8, 0))
 
     def go(_=None):
@@ -137,13 +137,10 @@ def trust_cert_for_browser():
         save_json(PREFS, prefs)
 
 
-def tool(parent, text, command, side="left"):
-    """Flat button for the dark viewer toolbar."""
-    b = tk.Label(parent, text=text, bg=SIDE, fg="white", font=(FONT, 10), padx=12, pady=6, cursor="hand2")
-    b.bind("<Button-1>", lambda e: command())
-    b.bind("<Enter>", lambda e: b.config(bg="#1e1a5c"))
-    b.bind("<Leave>", lambda e: b.config(bg=SIDE))
-    b.pack(side=side, padx=1)
+def tool(parent, text, command, side="left", danger=False):
+    """Rounded button for the dark viewer toolbar."""
+    b = ttk.Button(parent, text=text, command=command, style="S.Danger.TButton" if danger else "S.Ghost.TButton")
+    b.pack(side=side, padx=3, pady=6)
     return b
 
 
@@ -166,10 +163,7 @@ class Viewer:
         self.keep = tk.BooleanVar(value=True)
         tk.Checkbutton(bar, text="Manter conectado", variable=self.keep, bg=SIDE, fg="#cfc8f5", selectcolor=SIDE, activebackground=SIDE,
                        activeforeground="white", bd=0, highlightthickness=0, font=(FONT, 9)).pack(side="left", padx=10)
-        end = tool(bar, "Encerrar", self.close, side="right")
-        end.config(bg=BAD)
-        end.bind("<Enter>", lambda e: end.config(bg="#b91c1c"))
-        end.bind("<Leave>", lambda e: end.config(bg=BAD))
+        tool(bar, "Encerrar", self.close, side="right", danger=True)
         self.waiting = False
         self.info = tk.Label(bar, text="Aguardando imagem…", bg=SIDE, fg=CYAN, font=(FONT, 9))
         self.info.pack(side="right", padx=12)
@@ -361,11 +355,11 @@ class App:
         self.t_meta.pack(anchor="w", pady=(2, 10))
         acts = tk.Frame(inner, bg=CARD)
         acts.pack(fill="x", pady=(0, 12))
-        ttk.Button(acts, text="Assumir", style="Accent.TButton", command=lambda: self.ticket_update(assignedTo=admin["id"], status="em_atendimento")).pack(side="left")
-        ttk.Button(acts, text="Acessar máquina", style="Ghost.TButton", command=lambda: self.connect(self.sel_ticket() and self.sel_ticket()["machineId"])).pack(side="left", padx=8)
-        self.btn_close = ttk.Button(acts, text="Fechar chamado", style="Danger.TButton", command=self.toggle_ticket)
+        ttk.Button(acts, text="Assumir", style="C.Accent.TButton", command=lambda: self.ticket_update(assignedTo=admin["id"], status="em_atendimento")).pack(side="left")
+        ttk.Button(acts, text="Acessar máquina", style="C.Ghost.TButton", command=lambda: self.connect(self.sel_ticket() and self.sel_ticket()["machineId"])).pack(side="left", padx=8)
+        self.btn_close = ttk.Button(acts, text="Fechar chamado", style="C.Danger.TButton", command=self.toggle_ticket)
         self.btn_close.pack(side="right")
-        self.tview = ChatView(inner, "As mensagens do chamado aparecem aqui.")
+        self.tview = ChatView(inner, "As mensagens do chamado aparecem aqui.", bg=CARD)
         self.tview.pack(fill="both", expand=True)
         self.t_in = entry_row(inner, self.reply, "Responder", bg=CARD)
         self.layout = None
