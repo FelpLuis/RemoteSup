@@ -60,6 +60,16 @@ UNIT
   exit 0
 fi
 
+# the service user cannot enter /root, so the server always lives in /opt/updown-suporte
+DEST=/opt/updown-suporte
+if [ "$DIR" != "$DEST" ]; then
+  [ -n "${1:-}" ] && echo ">> Aviso: comando 'pct' não encontrado — esta máquina não é o host Proxmox; instalando aqui mesmo, sem redirecionamento de porta."
+  mkdir -p "$DEST"
+  tar -C "$DIR" -c --exclude=node_modules --exclude=config.json --exclude=tls --exclude='data.json*' . | tar -x -C "$DEST"
+  for f in config.json tls data.json; do [ -e "$DIR/$f" ] && [ ! -e "$DEST/$f" ] && cp -a "$DIR/$f" "$DEST/"; done
+  exec bash "$DEST/install.sh"
+fi
+
 if ! command -v node >/dev/null || [ "$(node -p 'process.versions.node.split(".")[0]')" -lt 18 ]; then
   apt-get update -q && apt-get install -y -q curl ca-certificates
   curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
