@@ -20,7 +20,7 @@ import psutil
 import pyautogui
 from PIL import Image
 
-from common import (BAD, BG, CARD, CYAN, FONT, LILAC, LINE, MUTED, SIDE, SOFT, TXT, ChatView, Link, Shell, StatusPill, app_dir,
+from common import (BAD, BG, asset, CARD, CYAN, FONT, LILAC, LINE, MUTED, SIDE, SOFT, TXT, ChatView, Link, Shell, StatusPill, app_dir,
                     card, data_dir, entry_row, load_json, save_json, stripe, tile, update_exe, when)
 
 pyautogui.FAILSAFE = False  # admin's mouse in a corner must not abort input
@@ -186,16 +186,21 @@ class App:
         sh = self.shell = Shell(root, "suporte remoto")
         self.pill = StatusPill(sh.footer, bg=SIDE, side="left")
         self.pill.set("Conectando…", "warn")
-        root.protocol("WM_DELETE_WINDOW", root.iconify)  # closing only minimizes; the agent must keep running
+        # the user cannot quit: closing hides the window to the tray icon (the service restarts the app if it dies anyway)
+        root.protocol("WM_DELETE_WINDOW", self.hide)
+        self.tray = None
+        if WIN:
+            self.tray = winservice.tray(lambda: ui.put({"type": "_show"}), asset("icon.ico"))
+            root.withdraw()  # starts with Windows straight to the tray
+            root.after(20000, lambda: self.tray.is_set() or self.show())  # no tray icon came up: never leave the app unreachable
         sh.on_select = lambda key: sh.badge(key, "")  # opening a page clears its unread dot
 
         # red strip while a technician is connected, with the stop button always in reach
-        self.banner = tk.Frame(sh.top, bg=BAD)
+        self.banner = ttk.Frame(sh.top, style="Alert.TFrame", padding=(4, 2))
         self.banner_text = tk.Label(self.banner, bg=BAD, fg="white", font=(FONT, 10, "bold"), anchor="w")
         self.banner_text.pack(side="left", padx=14, pady=8, fill="x", expand=True)
-        stop = tk.Label(self.banner, text="Encerrar acesso", bg="white", fg=BAD, font=(FONT, 9, "bold"), padx=10, pady=3, cursor="hand2")
-        stop.pack(side="right", padx=12)
-        stop.bind("<Button-1>", lambda e: self.stop_session())
+        # packed before the text so a narrow window shrinks the text, never the button
+        ttk.Button(self.banner, text="Encerrar acesso", style="C.Ghost.TButton", command=self.stop_session).pack(side="right", padx=6, pady=6, before=self.banner_text)
 
         # --- Início ---
         home, _ = sh.page("home", "Início", "home", "Este computador conta com suporte remoto.")
@@ -268,9 +273,16 @@ class App:
         box.columnconfigure(0, weight=1, uniform="t")
         box.columnconfigure(1, weight=1 if wide else 0, uniform="t" if wide else "")
 
-    def alert(self, key):
+    def hide(self):
+        self.root.withdraw() if self.tray and self.tray.is_set() else self.root.iconify()
+
+    def show(self):
         self.root.deiconify()
         self.root.lift()
+        self.root.focus_force()
+
+    def alert(self, key):
+        self.show()
         self.root.bell()
         if self.shell.current != key:
             self.shell.badge(key, "●")  # unread marker until the page is opened
@@ -286,7 +298,9 @@ class App:
 
     def handle(self, m):
         t = m.get("type")
-        if t == "_connected":
+        if t == "_show":
+            self.show()
+        elif t == "_connected":
             self.pill.set("Conectado", "ok")
             self.vars["status"].set("Conectado ao suporte")
         elif t == "_disconnected":
@@ -323,7 +337,7 @@ class App:
     def set_session(self, admin):
         if admin:
             self.banner_text.config(text=f"●  {admin} está acessando este computador")
-            self.banner.pack(fill="x")
+            self.banner.pack(fill="x", padx=26, pady=(16, 0))
             self.root.deiconify()
         else:
             self.banner.pack_forget()
@@ -350,12 +364,13 @@ class App:
         ttk.Label(body, text="Abrir chamado", style="Title.TLabel").pack(anchor="w")
         ttk.Label(body, text="Conte o que está acontecendo. A equipe responde aqui no app.", style="CardMuted.TLabel").pack(anchor="w", pady=(2, 14))
         ttk.Label(body, text="Assunto", style="Card.TLabel", font=("Segoe UI", 9, "bold")).pack(anchor="w")
-        title = ttk.Entry(body, width=52)
+        title = ttk.Entry(body, width=52, style="C.TEntry")
         title.pack(fill="x", pady=(3, 10))
         ttk.Label(body, text="Descrição", style="Card.TLabel", font=("Segoe UI", 9, "bold")).pack(anchor="w")
-        desc = tk.Text(body, height=6, width=52, wrap="word", font=(FONT, 10), relief="flat", highlightthickness=1, bg=SOFT, fg=TXT,
-                       highlightbackground=LINE, highlightcolor=CYAN, padx=8, pady=6)
-        desc.pack(fill="x", pady=(3, 6))
+        box = ttk.Frame(body, style="C.Soft.TFrame", padding=6)
+        box.pack(fill="x", pady=(3, 6))
+        desc = tk.Text(box, height=6, width=52, wrap="word", font=(FONT, 10), relief="flat", highlightthickness=0, bg=SOFT, fg=TXT, padx=6, pady=4)
+        desc.pack(fill="x")
         err = ttk.Label(body, text="", style="Card.TLabel", foreground=BAD)
         err.pack(anchor="w")
 
@@ -369,8 +384,8 @@ class App:
 
         btns = ttk.Frame(body, style="Card.TFrame")
         btns.pack(fill="x", pady=(10, 0))
-        ttk.Button(btns, text="Abrir chamado", style="Accent.TButton", command=ok).pack(side="right")
-        ttk.Button(btns, text="Cancelar", style="Ghost.TButton", command=win.destroy).pack(side="right", padx=8)
+        ttk.Button(btns, text="Abrir chamado", style="C.Accent.TButton", command=ok).pack(side="right")
+        ttk.Button(btns, text="Cancelar", style="C.Ghost.TButton", command=win.destroy).pack(side="right", padx=8)
         title.bind("<Return>", lambda e: desc.focus_set())
         win.bind("<Escape>", lambda e: win.destroy())
         title.focus_set()
@@ -433,7 +448,7 @@ if __name__ == "__main__":
             tk.Tk().withdraw()
             try:
                 winservice.install()
-                messagebox.showinfo("UpDown Suporte", "Suporte remoto instalado e ativo.\nA janela abre em alguns segundos.")
+                messagebox.showinfo("UpDown Suporte", "Suporte remoto instalado e ativo.\nO ícone do UpDown Suporte aparece ao lado do relógio, na bandeja do Windows.")
             except Exception as e:
                 messagebox.showerror("UpDown Suporte", f"Falha ao instalar o serviço:\n{e}")
         sys.exit()
