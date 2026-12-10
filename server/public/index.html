@@ -6,208 +6,560 @@
 <title>UpDown Suporte — Painel</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <style>
-  :root { /* UpDown palette */ --navy:#1b0688; --deep:#01017a; --pri:#2100cf; --cyan:#00bff2; --lilac:#c16ffd; --muted-violet:#9579b7;
-    --bg:#f5f4fb; --card:#fff; --line:#e4e1f2; --txt:#120b3d; --mut:#6e6893; --ok:#16a34a; --bad:#dc2626; --warn:#d97706; }
-  * { box-sizing: border-box; }
-  body { margin:0; font:14px system-ui, Segoe UI, sans-serif; background:var(--bg); color:var(--txt); }
-  header { background:linear-gradient(90deg, var(--deep), var(--navy)); color:#fff; display:flex; align-items:center; gap:24px; padding:0 20px; height:52px; }
-  .logo { display:flex; align-items:center; gap:8px; font-weight:800; font-size:20px; letter-spacing:-.5px; color:#fff; }
-  .logo img { width:28px; height:28px; background:#fff; border-radius:6px; padding:2px; }
-  .logo .up { color:var(--cyan); } .logo small { font-weight:500; font-size:12px; color:var(--lilac); letter-spacing:0; margin-left:4px; }
-  #login .logo { color:var(--navy); justify-content:center; font-size:30px; margin-bottom:16px; } #login .logo img { width:44px; height:44px; }
-  nav button { background:none; border:0; color:#cfc8f5; padding:16px 10px; cursor:pointer; font:inherit; }
-  nav button.on { color:#fff; box-shadow: inset 0 -3px var(--cyan); }
-  header .sp { flex:1 }
-  main { padding:20px; max-width:1300px; margin:auto; }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:16px; margin-bottom:16px; }
-  table { width:100%; border-collapse:collapse; }
-  th, td { text-align:left; padding:8px; border-bottom:1px solid var(--line); vertical-align:top; }
-  th { color:var(--mut); font-weight:600; font-size:12px; text-transform:uppercase; }
-  input, select, textarea { font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:6px; }
-  button.b, label.b { display:inline-block; font:inherit; padding:6px 12px; border-radius:6px; border:1px solid var(--line); background:#fff; cursor:pointer; }
-  button.p, label.p { background:var(--pri); color:#fff; border-color:var(--pri); }
-  button.d { color:var(--bad); }
-  .dot { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:6px; background:#9ca3af; }
-  .dot.on { background:var(--ok); }
-  .tag { padding:2px 8px; border-radius:10px; font-size:12px; background:#ece9f6; }
-  .tag.aberto { background:#fee2e2; color:var(--bad); } .tag.em_atendimento { background:#fef3c7; color:var(--warn); } .tag.fechado { background:#dcfce7; color:var(--ok); }
-  .mut { color:var(--mut); font-size:12px; }
+  :root { /* UpDown palette */
+    --navy:#1b0688; --deep:#01017a; --pri:#2100cf; --pri-2:#3a1df0; --cyan:#00bff2; --lilac:#c16ffd; --violet:#9579b7;
+    --bg:#f4f3fa; --card:#fff; --line:#e7e4f3; --line-2:#f0eef8; --txt:#14103a; --mut:#6e6893; --soft:#f7f6fc;
+    --ok:#12a150; --ok-bg:#e3f7ec; --bad:#dc2626; --bad-bg:#fdeaea; --warn:#c26a05; --warn-bg:#fff2dd; --info:#0284c7; --info-bg:#e0f4fd;
+    --r:12px; --sh:0 1px 2px rgba(20,16,58,.05), 0 4px 16px rgba(20,16,58,.05); }
+  * { box-sizing:border-box; }
+  html, body { height:100%; }
+  body { margin:0; font:14px/1.45 "Segoe UI", system-ui, -apple-system, sans-serif; background:var(--bg); color:var(--txt); -webkit-font-smoothing:antialiased; }
+  button, input, select, textarea { font:inherit; color:inherit; }
+  a { color:var(--pri); }
+  svg.i { width:18px; height:18px; flex:none; stroke:currentColor; fill:none; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+
+  /* layout */
+  .shell { display:grid; grid-template-columns:240px 1fr; min-height:100vh; }
+  aside { background:linear-gradient(180deg, var(--navy), var(--deep)); color:#fff; padding:18px 12px; display:flex; flex-direction:column; gap:4px; position:sticky; top:0; height:100vh; }
+  .logo { display:flex; align-items:center; gap:10px; font-weight:800; font-size:21px; letter-spacing:-.6px; color:#fff; padding:4px 10px 18px; }
+  .logo img { width:32px; height:32px; background:#fff; border-radius:9px; padding:3px; }
+  .logo .up { color:var(--cyan); } .logo small { display:block; font-weight:600; font-size:11px; color:var(--lilac); letter-spacing:.8px; text-transform:uppercase; margin-top:-3px; }
+  aside nav { display:flex; flex-direction:column; gap:2px; }
+  aside nav button { display:flex; align-items:center; gap:12px; background:none; border:0; color:#cfc8f5; padding:10px 12px; border-radius:9px; cursor:pointer; text-align:left; font-weight:500; }
+  aside nav button:hover { background:rgba(255,255,255,.07); color:#fff; }
+  aside nav button.on { background:rgba(255,255,255,.13); color:#fff; box-shadow:inset 3px 0 var(--cyan); }
+  aside nav .badge { margin-left:auto; background:var(--cyan); color:var(--deep); font-size:11px; font-weight:700; border-radius:10px; padding:1px 7px; }
+  aside .me { margin-top:auto; display:flex; align-items:center; gap:10px; padding:12px 10px 4px; border-top:1px solid rgba(255,255,255,.12); }
+  aside .me .nm { flex:1; min-width:0; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  aside .me .nm span { display:block; font-weight:400; font-size:12px; color:#a9a1d8; }
+  aside .me button { background:rgba(255,255,255,.1); border:0; color:#fff; border-radius:8px; padding:7px; cursor:pointer; display:flex; }
+  aside .me button:hover { background:rgba(255,255,255,.2); }
+  .main { min-width:0; display:flex; flex-direction:column; }
+  .top { display:flex; align-items:center; gap:16px; padding:22px 28px 6px; }
+  .top h1 { margin:0; font-size:22px; letter-spacing:-.4px; }
+  .top .sub { color:var(--mut); font-size:13px; }
+  .top .sp { flex:1; }
+  .content { padding:16px 28px 32px; max-width:1400px; width:100%; }
+
+  /* building blocks */
+  .card { background:var(--card); border:1px solid var(--line); border-radius:var(--r); box-shadow:var(--sh); }
+  .card > .hd { display:flex; align-items:center; gap:10px; padding:14px 18px; border-bottom:1px solid var(--line-2); }
+  .card > .hd h3 { margin:0; font-size:15px; }
+  .card > .bd { padding:16px 18px; }
+  .hd .sp, .row .sp { flex:1; }
   .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
-  .grid { display:grid; grid-template-columns: 380px 1fr; gap:16px; }
-  .list div.it { padding:10px; border-bottom:1px solid var(--line); cursor:pointer; }
-  .list div.it.sel { background:#efeaff; box-shadow: inset 3px 0 var(--pri); }
-  .msgs { max-height:420px; overflow:auto; display:flex; flex-direction:column; gap:8px; margin:12px 0; }
-  .msg { padding:8px 12px; border-radius:8px; max-width:75%; background:#f1f5f9; }
-  .msg.admin { align-self:flex-end; background:#e6e0ff; }
-  .tag.sess { background:#e0f7fd; color:#0077a0; }
-  #login { max-width:340px; margin:12vh auto; }
-  #login input { width:100%; margin-bottom:10px; }
-  .err { color:var(--bad); }
+  .stack { display:flex; flex-direction:column; gap:16px; }
+  .btn { display:inline-flex; align-items:center; gap:7px; padding:8px 14px; border-radius:9px; border:1px solid var(--line); background:#fff; cursor:pointer; font-weight:600; font-size:13px; white-space:nowrap; transition:background .12s, border-color .12s; }
+  .btn:hover { background:var(--soft); border-color:#d6d1ec; }
+  .btn.p { background:var(--pri); border-color:var(--pri); color:#fff; } .btn.p:hover { background:var(--pri-2); }
+  .btn.d { color:var(--bad); } .btn.d:hover { background:var(--bad-bg); border-color:#f6c9c9; }
+  .btn.sm { padding:5px 10px; font-size:12px; border-radius:8px; }
+  .btn.ic { padding:6px; } .btn.ic svg { width:16px; height:16px; }
+  .btn[disabled] { opacity:.5; cursor:default; }
+  input, select, textarea { padding:8px 11px; border:1px solid var(--line); border-radius:9px; background:#fff; outline:none; transition:border-color .12s, box-shadow .12s; }
+  input:focus, select:focus, textarea:focus { border-color:var(--pri); box-shadow:0 0 0 3px rgba(33,0,207,.12); }
+  select.flat { padding:5px 8px; font-size:13px; }
+  .search { position:relative; } .search svg { position:absolute; left:10px; top:50%; transform:translateY(-50%); color:var(--mut); width:16px; height:16px; }
+  .search input { padding-left:32px; width:260px; }
+  .chips { display:flex; gap:6px; flex-wrap:wrap; }
+  .chip { border:1px solid var(--line); background:#fff; border-radius:20px; padding:5px 12px; font-size:13px; cursor:pointer; color:var(--mut); font-weight:500; }
+  .chip.on { background:var(--navy); color:#fff; border-color:var(--navy); }
+  .chip b { font-weight:700; margin-left:4px; }
+  .pill { display:inline-flex; align-items:center; gap:5px; padding:2px 9px; border-radius:20px; font-size:12px; font-weight:600; background:#eeecf7; color:var(--mut); white-space:nowrap; }
+  .pill::before { content:""; width:6px; height:6px; border-radius:50%; background:currentColor; }
+  .pill.ok, .pill.fechado { background:var(--ok-bg); color:var(--ok); }
+  .pill.bad, .pill.aberto { background:var(--bad-bg); color:var(--bad); }
+  .pill.em_atendimento { background:var(--warn-bg); color:var(--warn); }
+  .pill.info { background:var(--info-bg); color:var(--info); }
+  .mut { color:var(--mut); font-size:12px; }
+  .av { width:34px; height:34px; border-radius:50%; display:grid; place-items:center; font-weight:700; font-size:13px; color:#fff; flex:none; background:linear-gradient(135deg, var(--pri), var(--lilac)); }
+  .av.sm { width:28px; height:28px; font-size:11px; }
+  .av.pc { border-radius:9px; background:var(--soft); color:var(--navy); border:1px solid var(--line); }
+  .av.pc.on { background:var(--info-bg); color:var(--info); border-color:#bfe8fa; }
+  .empty { text-align:center; padding:40px 20px; color:var(--mut); }
+  .empty svg { width:36px; height:36px; color:#c9c3e6; margin-bottom:6px; }
+
+  /* tables */
+  table { width:100%; border-collapse:collapse; }
+  th { text-align:left; padding:10px 14px; color:var(--mut); font-weight:600; font-size:11px; text-transform:uppercase; letter-spacing:.5px; background:var(--soft); border-bottom:1px solid var(--line); }
+  td { padding:12px 14px; border-bottom:1px solid var(--line-2); vertical-align:middle; }
+  tr:last-child td { border-bottom:0; }
+  tbody tr { transition:background .1s; } tbody tr.click { cursor:pointer; } tbody tr:hover { background:#faf9fe; }
+  .who { display:flex; align-items:center; gap:11px; min-width:0; } .who b { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .bar { height:6px; background:#eeecf7; border-radius:4px; overflow:hidden; width:110px; margin-top:4px; }
+  .bar > i { display:block; height:100%; background:var(--pri); border-radius:4px; }
+  .bar.hi > i { background:var(--warn); } .bar.xhi > i { background:var(--bad); }
+  .res { display:grid; grid-template-columns:auto auto; gap:2px 10px; align-items:center; font-size:12px; color:var(--mut); }
+  .acts { display:flex; gap:6px; justify-content:flex-end; }
+
+  /* overview */
+  .kpis { display:grid; grid-template-columns:repeat(4, 1fr); gap:16px; margin-bottom:16px; }
+  .kpi { padding:18px; display:flex; gap:14px; align-items:center; cursor:pointer; transition:transform .12s; }
+  .kpi:hover { transform:translateY(-2px); }
+  .kpi .ico { width:44px; height:44px; border-radius:12px; display:grid; place-items:center; }
+  .kpi .ico svg { width:22px; height:22px; }
+  .kpi .n { font-size:26px; font-weight:800; letter-spacing:-.5px; line-height:1.1; }
+  .kpi .l { color:var(--mut); font-size:13px; }
+  .two { display:grid; grid-template-columns:1.4fr 1fr; gap:16px; }
+  .two > *, .split > *, .kpis > * { min-width:0; }
+  .li { display:flex; align-items:center; gap:12px; padding:12px 18px; border-bottom:1px solid var(--line-2); cursor:pointer; }
+  .li:last-child { border-bottom:0; } .li:hover { background:#faf9fe; }
+  .li .t { flex:1; min-width:0; } .li .t b { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-weight:600; }
+
+  /* tickets */
+  .split { display:grid; grid-template-columns:380px 1fr; gap:16px; align-items:start; }
+  .tlist { max-height:calc(100vh - 190px); overflow:auto; }
+  .tit { padding:13px 16px; border-bottom:1px solid var(--line-2); cursor:pointer; }
+  .tit:hover { background:#faf9fe; }
+  .tit.sel { background:#f0ecff; box-shadow:inset 3px 0 var(--pri); }
+  .tit .row b { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-weight:600; }
+  .conv { display:flex; flex-direction:column; height:calc(100vh - 150px); min-height:420px; }
+  .msgs { flex:1; overflow:auto; padding:18px; display:flex; flex-direction:column; gap:12px; background:var(--soft); }
+  .msg { max-width:72%; display:flex; flex-direction:column; gap:3px; }
+  .msg .bub { padding:9px 13px; border-radius:14px 14px 14px 4px; background:#fff; border:1px solid var(--line); white-space:pre-wrap; word-wrap:break-word; }
+  .msg.admin { align-self:flex-end; align-items:flex-end; }
+  .msg.admin .bub { background:var(--pri); color:#fff; border-color:var(--pri); border-radius:14px 14px 4px 14px; }
+  .msg.system { align-self:center; } .msg.system .bub { background:transparent; border:0; color:var(--mut); font-size:12px; }
+  .compose { display:flex; gap:8px; padding:12px; border-top:1px solid var(--line-2); align-items:flex-end; }
+  .compose textarea { flex:1; resize:none; }
+
+  /* drawer, modal, toasts */
+  .scrim { position:fixed; inset:0; background:rgba(14,9,50,.35); z-index:20; animation:fade .15s; }
+  .drawer { position:fixed; top:0; right:0; bottom:0; width:min(520px, 100vw); background:var(--card); z-index:21; display:flex; flex-direction:column; box-shadow:-10px 0 40px rgba(14,9,50,.18); animation:slide .18s ease-out; }
+  .drawer .hd { display:flex; align-items:center; gap:12px; padding:18px 20px; border-bottom:1px solid var(--line); }
+  .drawer .hd h2 { margin:0; font-size:18px; }
+  .drawer .bd { flex:1; overflow:auto; }
+  .kv { display:grid; grid-template-columns:130px 1fr; gap:8px 12px; padding:16px 20px; font-size:13px; }
+  .kv dt { color:var(--mut); } .kv dd { margin:0; word-break:break-word; }
+  .sec { padding:4px 20px 0; font-size:11px; font-weight:700; letter-spacing:.6px; text-transform:uppercase; color:var(--mut); }
+  .modal { position:fixed; left:50%; top:14vh; transform:translateX(-50%); width:min(440px, 92vw); background:#fff; border-radius:16px; z-index:31; box-shadow:0 24px 60px rgba(14,9,50,.3); animation:pop .15s ease-out; }
+  .modal h3 { margin:0; padding:20px 22px 4px; font-size:17px; }
+  .modal p { margin:0; padding:4px 22px 0; color:var(--mut); }
+  .modal form { padding:14px 22px 20px; display:flex; flex-direction:column; gap:12px; }
+  .modal label { display:flex; flex-direction:column; gap:5px; font-size:13px; font-weight:600; }
+  .modal .ft { display:flex; justify-content:flex-end; gap:8px; margin-top:6px; }
+  .scrim.m { z-index:30; }
+  #toasts { position:fixed; bottom:20px; right:20px; display:flex; flex-direction:column; gap:8px; z-index:40; }
+  .toast { background:var(--txt); color:#fff; padding:11px 16px; border-radius:10px; box-shadow:0 8px 24px rgba(0,0,0,.2); display:flex; gap:10px; align-items:center; animation:pop .15s; max-width:380px; }
+  .toast.bad { background:var(--bad); } .toast.ok svg { color:#5eeaa0; }
+  @keyframes fade { from { opacity:0 } } @keyframes slide { from { transform:translateX(40px); opacity:0 } } @keyframes pop { from { transform:translate(var(--tx, 0), 8px); opacity:0 } }
+  .modal { --tx:-50%; }
+
+  /* login */
+  .login { min-height:100vh; display:grid; grid-template-columns:1.1fr 1fr; }
+  .login .art { background:radial-gradient(circle at 20% 20%, rgba(0,191,242,.35), transparent 45%), radial-gradient(circle at 85% 80%, rgba(193,111,253,.4), transparent 45%), linear-gradient(135deg, var(--navy), var(--deep)); color:#fff; padding:48px; display:flex; flex-direction:column; justify-content:space-between; }
+  .login .art .logo { font-size:28px; padding:0; } .login .art .logo img { width:44px; height:44px; }
+  .login .art h2 { font-size:34px; letter-spacing:-1px; line-height:1.15; margin:0 0 12px; max-width:420px; }
+  .login .art p { color:#cfc8f5; max-width:400px; margin:0; }
+  .login .frm { display:grid; place-items:center; padding:32px; }
+  .login form { width:min(360px, 100%); display:flex; flex-direction:column; gap:14px; }
+  .login form h1 { margin:0; font-size:24px; letter-spacing:-.5px; } .login form .mut { font-size:13px; margin:-8px 0 6px; }
+  .login label { display:flex; flex-direction:column; gap:5px; font-weight:600; font-size:13px; }
+  .login .chk { flex-direction:row; align-items:center; gap:8px; font-weight:500; color:var(--mut); }
+  .login .btn { justify-content:center; padding:11px; font-size:14px; }
+  .err { color:var(--bad); font-size:13px; min-height:18px; margin:0; }
+
+  @media (max-width:1100px) { .kpis { grid-template-columns:repeat(2, 1fr); } .two, .split { grid-template-columns:1fr; } .conv { height:auto; } .msgs { max-height:420px; } }
+  @media (max-width:760px) {
+    .shell { grid-template-columns:1fr; } aside { position:static; height:auto; flex-direction:row; flex-wrap:wrap; align-items:center; padding:10px; }
+    aside .logo { padding:4px 8px; } aside nav { flex-direction:row; overflow-x:auto; order:3; flex-basis:100%; min-width:0; } body { overflow-x:hidden; } aside nav button span.t { display:none; } aside .me { margin:0 0 0 auto; border:0; padding:0; } aside .me .nm { display:none; }
+    .top, .content { padding-left:14px; padding-right:14px; } .search input { width:100%; } .hide-sm { display:none; }
+    .login { grid-template-columns:1fr; } .login .art { display:none; }
+  }
 </style>
 </head>
 <body>
 <div id="app"></div>
+<div id="overlay"></div>
+<div id="dlg"></div>
+<div id="toasts"></div>
 <script>
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
-const fmt = d => d ? new Date(d).toLocaleString('pt-BR') : '';
-const LOGO = '<div class="logo"><img src="/favicon.svg" alt=""><span><span class="up">up</span>down<small>suporte</small></span></div>';
+const fmt = d => d ? new Date(d).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '';
+function ago(d) {
+  if (!d) return '';
+  const s = (Date.now() - new Date(d)) / 1000;
+  if (s < 60) return 'agora';
+  if (s < 3600) return `há ${Math.floor(s / 60)} min`;
+  if (s < 86400) return `há ${Math.floor(s / 3600)} h`;
+  if (s < 7 * 86400) return `há ${Math.floor(s / 86400)} d`;
+  return fmt(d);
+}
+const initials = n => String(n || '?').trim().split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase();
+const gb = b => b ? (b / 1024 ** 3).toFixed(b > 100 * 1024 ** 3 ? 0 : 1) + ' GB' : '—';
+
+// inline icons (stroke paths, 24x24)
+const P = {
+  home: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/>',
+  pc: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+  ticket: '<path d="M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v3a2 2 0 0 0 0 4v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-3a2 2 0 0 0 0-4z"/><path d="M13 5v2M13 11v2M13 17v2"/>',
+  users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><circle cx="17" cy="9" r="2.5"/><path d="M17 14.5a5 5 0 0 1 4.5 5"/>',
+  shield: '<path d="M12 3 4 6v6c0 4.5 3.4 8 8 9 4.6-1 8-4.5 8-9V6z"/><path d="m9 12 2 2 4-4"/>',
+  rocket: '<path d="M5 15c-1.5 1.5-2 5-2 5s3.5-.5 5-2M14 4c3-1 6-1 6-1s0 3-1 6l-7 7-5-5z"/><circle cx="15" cy="9" r="1.5"/>',
+  logout: '<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 16l-4-4 4-4M6 12h10"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/>',
+  trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
+  send: '<path d="m4 12 16-8-6 16-2-7z"/>',
+  x: '<path d="M6 6l12 12M18 6 6 18"/>',
+  check: '<path d="m5 12 5 5 9-10"/>',
+  chat: '<path d="M4 5h16v11H9l-5 4z"/>',
+  download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
+  upload: '<path d="M12 20V9M7 14l5-5 5 5M5 4h14"/>',
+  key: '<circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M17 6l3 3"/>',
+  arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+  alert: '<path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17h.01"/>',
+};
+const I = (n, cls = 'i') => `<svg class="${cls}" viewBox="0 0 24 24">${P[n]}</svg>`;
+const LOGO = '<div class="logo"><img src="/favicon.svg" alt=""><div><span class="up">up</span>down<small>suporte</small></div></div>';
 const STATUS = { aberto: 'Aberto', em_atendimento: 'Em atendimento', fechado: 'Fechado' };
+const APPNAME = { agent: 'App das máquinas', admin: 'App do técnico' };
+const APPFILE = { agent: 'UpDownSuporte.exe', admin: 'UpDownSuporteAdmin.exe' };
+
 // "manter conectado" keeps the login in localStorage; otherwise it dies with the tab
-let token = localStorage.token || sessionStorage.token, me = JSON.parse(localStorage.me || sessionStorage.me || 'null'), tab = 'machines', selTicket = null, selMachine = null;
+let token = localStorage.token || sessionStorage.token, me = JSON.parse(localStorage.me || sessionStorage.me || 'null');
+let tab = 'home', selTicket = null, shownTicket = null, drawer = null, drawerChat = [];
+const ui = { mq: '', mf: 'all', tq: '', tf: 'open', uq: '' };
 let data = { machines: [], users: [], tickets: [], admins: [], updates: {} };
 
-const APPNAME = { agent: 'UpDownSuporte.exe (máquinas)', admin: 'UpDownSuporteAdmin.exe (técnicos)' };
-async function publish(input) {
-  const f = input.files[0];
-  input.value = '';
-  if (!f) return;
-  const app = /admin/i.test(f.name) ? 'admin' : 'agent';
-  if (!confirm(`Publicar "${f.name}" como nova versão de ${APPNAME[app]}?\n\nTodos os apps conectados se atualizam sozinhos (as máquinas esperam o fim do acesso remoto em andamento).`)) return;
-  const r = await fetch('/api/updates/' + app, { method: 'PUT', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/octet-stream' }, body: f });
+// ---------- feedback ----------
+function toast(text, kind = 'ok') {
+  const el = document.createElement('div');
+  el.className = 'toast ' + kind;
+  el.innerHTML = I(kind === 'bad' ? 'alert' : 'check') + `<span>${esc(text)}</span>`;
+  $('#toasts').append(el);
+  setTimeout(() => el.remove(), 3800);
+}
+// modal form: fields [{name,label,value,type,options,required}] -> Promise<values|null>
+function modal({ title, text = '', fields = [], ok = 'Salvar', danger = false }) {
+  return new Promise(resolve => {
+    const close = v => { $('#dlg').innerHTML = ''; resolve(v); };
+    $('#dlg').innerHTML = `<div class="modal" role="dialog" aria-modal="true"><h3>${esc(title)}</h3>${text ? `<p>${text}</p>` : ''}
+      <form>${fields.map(f => `<label>${esc(f.label)}${f.options
+        ? `<select name="${f.name}">${f.options.map(([v, l]) => `<option value="${esc(v)}" ${v === f.value ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`
+        : f.type === 'textarea' ? `<textarea name="${f.name}" rows="4" ${f.required ? 'required' : ''}>${esc(f.value)}</textarea>`
+        : `<input name="${f.name}" type="${f.type || 'text'}" value="${esc(f.value)}" ${f.required ? 'required' : ''} autocomplete="off">`}</label>`).join('')}
+      <div class="ft"><button type="button" class="btn" data-x>Cancelar</button><button class="btn ${danger ? 'd' : 'p'}">${esc(ok)}</button></div></form></div>
+      <div class="scrim m"></div>`;
+    const form = $('#dlg form');
+    form.onsubmit = e => { e.preventDefault(); close(Object.fromEntries(new FormData(form))); };
+    $('#dlg [data-x]').onclick = $('#dlg .scrim').onclick = () => close(null);
+    form.onkeydown = e => e.key === 'Escape' && close(null);
+    (form.querySelector('input, select, textarea') || form.querySelector('.btn:last-child')).focus();
+  });
+}
+const ask = (title, text, ok = 'Confirmar', danger = true) => modal({ title, text, ok, danger }).then(v => v !== null);
+
+// ---------- api ----------
+async function api(path, method = 'GET', body) {
+  const r = await fetch('/api' + path, { method, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: body && JSON.stringify(body) });
+  if (r.status === 401 && path !== '/login') { logout(false); throw new Error('Sessão expirada'); }
   const j = await r.json();
-  if (!r.ok) return alert(j.error || 'Erro');
-  alert('Publicado. Os apps estão se atualizando.');
+  if (!r.ok) { toast(j.error || 'Erro', 'bad'); throw new Error(j.error); }
+  return j;
+}
+function logout(server = true) {
+  if (server && token) fetch('/api/logout', { method: 'POST', headers: { Authorization: 'Bearer ' + token } });
+  localStorage.clear(); sessionStorage.clear(); token = null; drawer = null; render();
+}
+async function load() {
+  [data.machines, data.users, data.tickets, data.admins, data.updates] = await Promise.all(['/machines', '/users', '/tickets', '/admins', '/updates'].map(p => api(p)));
+  if (drawer) drawerChat = await api(`/machines/${drawer}/chat`);
+  render();
+}
+async function login(e) {
+  e.preventDefault();
+  const f = e.target, btn = f.querySelector('button');
+  btn.disabled = true;
+  const r = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: f.u.value, password: f.p.value, remember: f.k.checked }) });
+  const j = await r.json();
+  btn.disabled = false;
+  if (!r.ok) return $('#lerr').textContent = j.error;
+  const st = f.k.checked ? localStorage : sessionStorage;
+  token = st.token = j.token; me = j.admin; st.me = JSON.stringify(me);
   load();
+}
+
+// ---------- helpers over data ----------
+const userName = id => data.users.find(u => u.id === id)?.name || '—';
+const mName = m => m.alias || m.info?.hostname || m.id;
+const machineName = id => { const m = data.machines.find(x => x.id === id); return m ? mName(m) : '(removida)'; };
+const adminName = id => data.admins.find(a => a.id === id)?.name || '—';
+const has = (q, ...vals) => !q || vals.some(v => String(v ?? '').toLowerCase().includes(q.toLowerCase()));
+const openTickets = () => data.tickets.filter(t => t.status !== 'fechado');
+const go = (t, extra) => { tab = t; Object.assign(ui, extra); render(); };
+function pct(used, total) { return total ? Math.round(used / total * 100) : null; }
+function bar(p) { return p == null ? '' : `<div class="bar ${p > 90 ? 'xhi' : p > 75 ? 'hi' : ''}"><i style="width:${p}%"></i></div>`; }
+
+// ---------- render ----------
+const PAGES = {
+  home: ['Visão geral', 'home'], machines: ['Máquinas', 'pc'], tickets: ['Chamados', 'ticket'],
+  users: ['Usuários', 'users'], admins: ['Técnicos', 'shield'], deploy: ['Implantação', 'rocket'],
+};
+function render() {
+  if (!token) return $('#app').innerHTML = `
+    <div class="login">
+      <div class="art">${LOGO}<div><h2>Suporte remoto para toda a sua rede.</h2><p>Acompanhe as máquinas, atenda chamados e direcione atendimentos para os técnicos em tempo real.</p></div><span class="mut" style="color:#a9a1d8">UpDown Internet</span></div>
+      <div class="frm"><form onsubmit="login(event)">
+        <h1>Entrar no painel</h1><p class="mut">Use seu login de administrador.</p>
+        <label>Usuário<input name="u" required autofocus autocomplete="username"></label>
+        <label>Senha<input name="p" type="password" required autocomplete="current-password"></label>
+        <label class="chk"><input type="checkbox" name="k" checked> Manter conectado</label>
+        <button class="btn p">Entrar ${I('arrow')}</button><p class="err" id="lerr"></p>
+      </form></div></div>`;
+  const open = openTickets().length;
+  const [title] = PAGES[tab];
+  const pm = document.querySelector('.conv .msgs'), prev = pm && { top: pm.scrollTop, end: pm.scrollHeight - pm.scrollTop - pm.clientHeight < 40 };
+  const focusId = document.activeElement?.id, caret = document.activeElement?.selectionStart;
+  $('#app').innerHTML = `<div class="shell">
+    <aside>${LOGO}<nav>${Object.entries(PAGES).map(([k, [t, ic]]) => `<button class="${k === tab ? 'on' : ''}" onclick="go('${k}')" title="${t}">${I(ic)}<span class="t">${t}</span>${k === 'tickets' && open ? `<span class="badge">${open}</span>` : ''}</button>`).join('')}</nav>
+      <div class="me"><div class="av sm">${esc(initials(me?.name))}</div><div class="nm">${esc(me?.name)}<span>${esc(me?.username)}</span></div><button onclick="logout()" title="Sair">${I('logout')}</button></div></aside>
+    <div class="main"><div class="top"><div><h1>${title}</h1></div><span class="sp"></span>${tools[tab] ? tools[tab]() : ''}</div>
+      <div class="content">${views[tab]()}</div></div></div>`;
+  renderDrawer();
+  if (focusId && document.getElementById(focusId)) { const el = document.getElementById(focusId); el.focus(); caret != null && el.setSelectionRange?.(caret, caret); }
+  const nm = document.querySelector('.conv .msgs');  // stay where the admin was reading unless they were at the end or switched ticket
+  if (nm) nm.scrollTop = prev && !prev.end && shownTicket === selTicket ? prev.top : nm.scrollHeight;
+  shownTicket = selTicket;
+}
+
+const tools = {
+  machines: () => `<div class="search">${I('search')}<input id="mq" placeholder="Buscar máquina, usuário, IP…" value="${esc(ui.mq)}" oninput="ui.mq=this.value;render()"></div>`,
+  tickets: () => `<div class="search">${I('search')}<input id="tq" placeholder="Buscar chamado…" value="${esc(ui.tq)}" oninput="ui.tq=this.value;render()"></div>`,
+  users: () => `<div class="search">${I('search')}<input id="uq" placeholder="Buscar usuário…" value="${esc(ui.uq)}" oninput="ui.uq=this.value;render()"></div><button class="btn p" onclick="userForm()">${I('plus')} Novo usuário</button>`,
+  admins: () => `<button class="btn p" onclick="adminForm()">${I('plus')} Novo técnico</button>`,
+};
+
+const views = {
+  home() {
+    const on = data.machines.filter(m => m.online).length, open = openTickets(), techs = data.admins.filter(a => a.online);
+    const kpi = (n, l, ic, color, bg, onclick) => `<div class="card kpi" onclick="${onclick}"><div class="ico" style="background:${bg};color:${color}">${I(ic)}</div><div><div class="n">${n}</div><div class="l">${l}</div></div></div>`;
+    const recent = [...open].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 7);
+    const machines = [...data.machines].sort((a, b) => b.online - a.online || String(b.lastSeen).localeCompare(String(a.lastSeen))).slice(0, 7);
+    return `<div class="kpis">
+      ${kpi(`${on}<span class="mut" style="font-size:15px;font-weight:600"> / ${data.machines.length}</span>`, 'Máquinas online', 'pc', 'var(--info)', 'var(--info-bg)', "go('machines',{mf:'on'})")}
+      ${kpi(data.tickets.filter(t => t.status === 'aberto').length, 'Chamados aguardando', 'ticket', 'var(--bad)', 'var(--bad-bg)', "go('tickets',{tf:'aberto'})")}
+      ${kpi(data.tickets.filter(t => t.status === 'em_atendimento').length, 'Em atendimento', 'chat', 'var(--warn)', 'var(--warn-bg)', "go('tickets',{tf:'em_atendimento'})")}
+      ${kpi(techs.length, 'Técnicos com o app aberto', 'shield', 'var(--ok)', 'var(--ok-bg)', "go('admins')")}
+    </div>
+    <div class="two">
+      <div class="card"><div class="hd"><h3>Chamados em aberto</h3><span class="sp"></span><button class="btn sm" onclick="go('tickets')">Ver todos</button></div>
+        ${recent.map(t => `<div class="li" onclick="selTicket='${t.id}';go('tickets',{tf:'open'})"><div class="av sm">${esc(initials(userName(t.userId)))}</div>
+          <div class="t"><b>#${t.number} ${esc(t.title)}</b><span class="mut">${esc(userName(t.userId))} · ${esc(machineName(t.machineId))} · ${ago(t.updatedAt)}</span></div><span class="pill ${t.status}">${STATUS[t.status]}</span></div>`).join('')
+          || `<div class="empty">${I('check')}<div>Nenhum chamado em aberto</div></div>`}</div>
+      <div class="card"><div class="hd"><h3>Máquinas</h3><span class="sp"></span><button class="btn sm" onclick="go('machines')">Ver todas</button></div>
+        ${machines.map(m => `<div class="li" onclick="openDrawer('${m.id}')"><div class="av pc ${m.online ? 'on' : ''}">${I('pc')}</div>
+          <div class="t"><b>${esc(mName(m))}</b><span class="mut">${esc(m.user?.name || 'sem usuário')} · ${m.online ? 'online' : 'visto ' + ago(m.lastSeen)}</span></div>
+          ${m.inSession ? '<span class="pill info">em sessão</span>' : `<span class="pill ${m.online ? 'ok' : ''}">${m.online ? 'Online' : 'Offline'}</span>`}</div>`).join('')
+          || `<div class="empty">${I('pc')}<div>Nenhuma máquina ainda</div><div class="mut">Veja como instalar em <a href="#" onclick="go('deploy');return false">Implantação</a></div></div>`}</div>
+    </div>`;
+  },
+
+  machines() {
+    const f = { all: () => true, on: m => m.online, off: m => !m.online, nouser: m => !m.userId };
+    const count = k => data.machines.filter(f[k]).length;
+    const list = data.machines.filter(f[ui.mf]).filter(m => has(ui.mq, mName(m), m.info?.hostname, m.user?.name, m.ip, m.info?.localIp, m.info?.winUser, m.info?.os))
+      .sort((a, b) => b.online - a.online || mName(a).localeCompare(mName(b)));
+    const chip = (k, l) => `<button class="chip ${ui.mf === k ? 'on' : ''}" onclick="ui.mf='${k}';render()">${l}<b>${count(k)}</b></button>`;
+    return `<div class="row" style="margin-bottom:14px"><div class="chips">${chip('all', 'Todas')}${chip('on', 'Online')}${chip('off', 'Offline')}${chip('nouser', 'Sem usuário')}</div></div>
+    <div class="card" style="overflow:auto"><table><thead><tr><th>Máquina</th><th>Usuário vinculado</th><th class="hide-sm">Sistema</th><th class="hide-sm">Recursos</th><th class="hide-sm">Rede</th><th></th></tr></thead><tbody>
+    ${list.map(m => {
+      const i = m.info || {}, disk = pct(i.diskTotal - i.diskFree, i.diskTotal);
+      return `<tr class="click" onclick="if(!event.target.closest('select,button'))openDrawer('${m.id}')">
+      <td><div class="who"><div class="av pc ${m.online ? 'on' : ''}">${I('pc')}</div><div style="min-width:0"><b>${esc(mName(m))}</b>
+        <span class="row" style="gap:6px">${m.inSession ? '<span class="pill info">em sessão</span>' : `<span class="pill ${m.online ? 'ok' : ''}">${m.online ? 'Online' : 'Offline'}</span>`}<span class="mut">${m.online ? esc(i.winUser || '') : ago(m.lastSeen)}</span></span></div></div></td>
+      <td><select class="flat" onchange="link('${m.id}',this.value)"><option value="">— sem usuário —</option>${data.users.map(u => `<option value="${u.id}" ${u.id === m.userId ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}</select></td>
+      <td class="hide-sm">${esc(i.os || '—')}<div class="mut">${esc(i.cpu || '')}${i.cores ? ` · ${i.cores} núcleos` : ''}</div></td>
+      <td class="hide-sm"><div class="res"><span>RAM ${gb(i.ramTotal)}</span>${bar(i.ramPercent)}<span>Disco ${gb(i.diskTotal)}</span>${bar(disk)}</div></td>
+      <td class="hide-sm">${esc(i.localIp || '—')}<div class="mut">${esc(m.ip || '')}</div></td>
+      <td><div class="acts"><button class="btn sm" onclick="dispatch('${m.id}')" ${m.online ? '' : 'disabled title="Máquina offline"'}>${I('send')} Direcionar</button></div></td></tr>`;
+    }).join('')}</tbody></table>
+    ${list.length ? '' : `<div class="empty">${I('pc')}<div>${data.machines.length ? 'Nenhuma máquina neste filtro' : 'Nenhuma máquina registrada'}</div>${data.machines.length ? '' : `<div class="mut">Instale o app nas máquinas — veja <a href="#" onclick="go('deploy');return false">Implantação</a></div>`}</div>`}</div>`;
+  },
+
+  tickets() {
+    const f = { open: t => t.status !== 'fechado', aberto: t => t.status === 'aberto', em_atendimento: t => t.status === 'em_atendimento', mine: t => t.assignedTo === me.id && t.status !== 'fechado', fechado: t => t.status === 'fechado', all: () => true };
+    const count = k => data.tickets.filter(f[k]).length;
+    const list = data.tickets.filter(f[ui.tf]).filter(t => has(ui.tq, '#' + t.number, t.title, userName(t.userId), machineName(t.machineId)))
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    const t = data.tickets.find(x => x.id === selTicket);
+    const chip = (k, l) => `<button class="chip ${ui.tf === k ? 'on' : ''}" onclick="ui.tf='${k}';render()">${l}<b>${count(k)}</b></button>`;
+    return `<div class="row" style="margin-bottom:14px"><div class="chips">${chip('open', 'Em aberto')}${chip('aberto', 'Aguardando')}${chip('em_atendimento', 'Em atendimento')}${chip('mine', 'Meus')}${chip('fechado', 'Fechados')}${chip('all', 'Todos')}</div></div>
+    <div class="split">
+      <div class="card tlist">${list.map(x => `<div class="tit ${x.id === selTicket ? 'sel' : ''}" onclick="selTicket='${x.id}';render()">
+        <div class="row"><b>#${x.number} ${esc(x.title)}</b><span class="pill ${x.status}">${STATUS[x.status]}</span></div>
+        <div class="mut" style="margin-top:3px">${esc(userName(x.userId))} · ${esc(machineName(x.machineId))} · ${ago(x.updatedAt)}${x.assignedTo ? ' · ' + esc(adminName(x.assignedTo)) : ''}</div></div>`).join('')
+        || `<div class="empty">${I('ticket')}<div>Nenhum chamado aqui</div></div>`}</div>
+      <div class="card conv">${t ? `
+        <div class="hd" style="flex-wrap:wrap"><div style="min-width:0;flex:1"><h3>#${t.number} ${esc(t.title)}</h3>
+          <div class="mut">${esc(userName(t.userId))} · <a href="#" onclick="openDrawer('${t.machineId}');return false">${esc(machineName(t.machineId))}</a> · aberto ${fmt(t.createdAt)}</div></div>
+          <select class="flat" title="Status" onchange="api('/tickets/${t.id}','PUT',{status:this.value}).then(load).then(()=>toast('Status atualizado'))">${Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${k === t.status ? 'selected' : ''}>${v}</option>`).join('')}</select>
+          <select class="flat" title="Responsável" onchange="api('/tickets/${t.id}','PUT',{assignedTo:this.value}).then(load).then(()=>toast(this.value?'Chamado direcionado':'Responsável removido'))"><option value="">Sem responsável</option>${data.admins.map(a => `<option value="${a.id}" ${a.id === t.assignedTo ? 'selected' : ''}>${esc(a.name)}${a.online ? ' ●' : ''}</option>`).join('')}</select>
+          ${t.assignedTo !== me.id ? `<button class="btn sm p" onclick="api('/tickets/${t.id}','PUT',{assignedTo:'${me.id}',status:'em_atendimento'}).then(load).then(()=>toast('Chamado assumido'))">Assumir</button>` : ''}
+        </div>
+        <div class="msgs">${t.messages.map(bubble).join('')}</div>
+        <form class="compose" onsubmit="event.preventDefault(); sendReply('${t.id}', this.r)">
+          <textarea id="reply" name="r" rows="2" placeholder="Responder ao usuário… (Ctrl+Enter envia)" required onkeydown="if(event.key==='Enter'&&(event.ctrlKey||event.metaKey))this.form.requestSubmit()"></textarea>
+          <button class="btn p">${I('send')} Enviar</button></form>`
+        : `<div class="empty" style="margin:auto">${I('chat')}<div>Selecione um chamado para ver a conversa</div></div>`}</div>
+    </div>`;
+  },
+
+  users() {
+    const list = data.users.filter(u => has(ui.uq, u.name, u.email, u.phone, u.department));
+    return `<div class="card" style="overflow:auto"><table><thead><tr><th>Usuário</th><th class="hide-sm">Contato</th><th class="hide-sm">Setor</th><th>Máquinas</th><th></th></tr></thead><tbody>
+    ${list.map(u => {
+      const ms = data.machines.filter(m => m.userId === u.id);
+      return `<tr><td><div class="who"><div class="av sm">${esc(initials(u.name))}</div><b>${esc(u.name)}</b></div></td>
+      <td class="hide-sm">${esc(u.email || '—')}<div class="mut">${esc(u.phone)}</div></td><td class="hide-sm">${esc(u.department || '—')}</td>
+      <td>${ms.map(m => `<a href="#" onclick="openDrawer('${m.id}');return false" class="pill ${m.online ? 'ok' : ''}" style="text-decoration:none;margin:2px 4px 2px 0">${esc(mName(m))}</a>`).join('') || '<span class="mut">nenhuma</span>'}</td>
+      <td><div class="acts"><button class="btn ic" title="Editar" onclick="userForm('${u.id}')">${I('edit')}</button><button class="btn ic d" title="Excluir" onclick="delUser('${u.id}')">${I('trash')}</button></div></td></tr>`;
+    }).join('')}</tbody></table>
+    ${list.length ? '' : `<div class="empty">${I('users')}<div>${data.users.length ? 'Nenhum usuário encontrado' : 'Nenhum usuário cadastrado'}</div>${data.users.length ? '' : `<div style="margin-top:10px"><button class="btn p" onclick="userForm()">${I('plus')} Cadastrar o primeiro</button></div>`}</div>`}</div>
+    <p class="mut" style="margin-top:10px">Vincule o usuário à máquina na aba Máquinas (coluna "Usuário vinculado") ou no detalhe da máquina.</p>`;
+  },
+
+  admins: () => `<div class="card" style="overflow:auto"><table><thead><tr><th>Técnico</th><th>Login</th><th>App do técnico</th><th>Chamados ativos</th><th></th></tr></thead><tbody>
+    ${data.admins.map(a => `<tr><td><div class="who"><div class="av sm">${esc(initials(a.name))}</div><b>${esc(a.name)}${a.id === me.id ? ' <span class="mut">(você)</span>' : ''}</b></div></td><td>${esc(a.username)}</td>
+      <td><span class="pill ${a.online ? 'ok' : ''}">${a.online ? 'Aberto' : 'Fechado'}</span></td>
+      <td>${data.tickets.filter(t => t.assignedTo === a.id && t.status !== 'fechado').length}</td>
+      <td><div class="acts"><button class="btn sm" onclick="pwd('${a.id}')">${I('key')} Trocar senha</button>${a.id !== me.id ? `<button class="btn ic d" title="Excluir" onclick="delAdmin('${a.id}')">${I('trash')}</button>` : ''}</div></td></tr>`).join('')}
+    </tbody></table></div>`,
+
+  deploy: () => `<div class="stack" style="max-width:860px">
+    <div class="card"><div class="hd"><h3>1. Arquivo de configuração</h3></div><div class="bd">
+      <p style="margin-top:0">O <b>config.json</b> leva o endereço do servidor, a chave de registro e o certificado de segurança. Coloque-o na mesma pasta do <b>UpDownSuporte.exe</b> (máquinas) e do <b>UpDownSuporteAdmin.exe</b> (técnicos).</p>
+      <button class="btn p" onclick="agentConfig()">${I('download')} Baixar config.json</button></div></div>
+    <div class="card"><div class="hd"><h3>2. Instalar nas máquinas</h3></div><div class="bd">
+      <ol style="margin:0;padding-left:20px;line-height:1.8"><li>Copie <b>UpDownSuporte.exe</b> e <b>config.json</b> para uma pasta fixa, ex.: <code>C:\\Program Files\\UpDownSuporte</code>.</li>
+      <li>Execute o <b>UpDownSuporte.exe</b> uma vez (pede permissão de administrador). Ele vira um serviço do Windows e inicia sozinho.</li>
+      <li>A máquina aparece em <a href="#" onclick="go('machines');return false">Máquinas</a>. Vincule um usuário a ela.</li></ol></div></div>
+    <div class="card"><div class="hd"><h3>3. Atualizações automáticas</h3><span class="sp"></span>
+      <label class="btn p">${I('upload')} Publicar nova versão<input type="file" accept=".exe" hidden onchange="publish(this)"></label></div>
+      <table><thead><tr><th>App</th><th>Arquivo</th><th>Versão publicada</th></tr></thead><tbody>
+      ${Object.keys(APPNAME).map(k => { const u = data.updates[k]; return `<tr><td><b>${APPNAME[k]}</b></td><td class="mut">${APPFILE[k]}</td>
+        <td>${u ? `${fmt(u.at)} <span class="mut">· ${(u.size / 1048576).toFixed(1)} MB · ${u.sha256.slice(0, 10)}</span>` : '<span class="mut">nenhuma</span>'}</td></tr>`; }).join('')}
+      </tbody></table>
+      <div class="bd mut" style="border-top:1px solid var(--line-2)">Os apps conectados baixam e instalam a nova versão sozinhos. As máquinas esperam terminar um acesso remoto em andamento. O painel reconhece o app pelo nome do arquivo (com "Admin" = app do técnico).</div></div>
+  </div>`,
+};
+
+function bubble(m) {
+  return `<div class="msg ${m.side}"><div class="bub">${esc(m.text)}</div><span class="mut">${esc(m.from)} · ${fmt(m.at)}</span></div>`;
+}
+
+// ---------- machine drawer ----------
+async function openDrawer(id) {
+  drawer = id;
+  drawerChat = await api(`/machines/${id}/chat`);
+  renderDrawer(true);
+}
+function closeDrawer() { drawer = null; $('#overlay').innerHTML = ''; }
+function renderDrawer(first) {
+  const m = data.machines.find(x => x.id === drawer);
+  if (!m) return drawer && closeDrawer();
+  const i = m.info || {}, msgs = document.querySelector('.drawer .msgs'), atEnd = !msgs || msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 40;
+  const typing = document.activeElement?.id === 'dchat' ? $('#dchat').value : null;
+  const rows = [['Status', m.inSession ? '<span class="pill info">em sessão remota</span>' : `<span class="pill ${m.online ? 'ok' : ''}">${m.online ? 'Online' : 'Offline · visto ' + ago(m.lastSeen)}</span>`],
+    ['Usuário', `<select class="flat" onchange="link('${m.id}',this.value)"><option value="">— sem usuário —</option>${data.users.map(u => `<option value="${u.id}" ${u.id === m.userId ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}</select>`],
+    ['Nome no Windows', esc(i.hostname)], ['Login do Windows', esc(i.winUser || '—')], ['Sistema', esc(i.os)], ['Processador', `${esc(i.cpu)}${i.cores ? ` · ${i.cores} núcleos` : ''}`],
+    ['Memória', `${gb(i.ramTotal)} · ${i.ramPercent ?? '?'}% em uso ${bar(i.ramPercent)}`], ['Disco', `${gb(i.diskFree)} livres de ${gb(i.diskTotal)} ${bar(pct(i.diskTotal - i.diskFree, i.diskTotal))}`],
+    ['IP local', esc(i.localIp)], ['IP público', esc(m.ip)], ['ID', `<code>${m.id}</code>`], ['Registrada em', fmt(m.createdAt)]];
+  $('#overlay').innerHTML = `<div class="scrim" onclick="closeDrawer()"></div><div class="drawer" style="${first ? '' : 'animation:none'}">
+    <div class="hd"><div class="av pc ${m.online ? 'on' : ''}">${I('pc')}</div><div style="flex:1;min-width:0"><h2>${esc(mName(m))}</h2><div class="mut">${esc(m.user?.name || 'sem usuário vinculado')}</div></div>
+      <button class="btn ic" title="Fechar" onclick="closeDrawer()">${I('x')}</button></div>
+    <div class="bd">
+      <div class="row" style="padding:14px 20px 0"><button class="btn sm p" onclick="dispatch('${m.id}')" ${m.online ? '' : 'disabled'}>${I('send')} Direcionar a um técnico</button>
+        <button class="btn sm" onclick="alias('${m.id}')">${I('edit')} Renomear</button><span class="sp"></span><button class="btn sm d" onclick="delMachine('${m.id}')">${I('trash')} Remover</button></div>
+      <dl class="kv">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>
+      <div class="sec">Chat com o usuário</div>
+      <div class="msgs" style="margin:10px 20px;border-radius:10px;border:1px solid var(--line);min-height:160px;max-height:320px">${drawerChat.map(bubble).join('') || '<div class="mut" style="margin:auto">Nenhuma mensagem</div>'}</div>
+      <form class="row" style="padding:0 20px 20px;flex-wrap:nowrap" onsubmit="event.preventDefault(); sendChat('${m.id}', this.t)">
+        <input id="dchat" name="t" placeholder="${m.online ? 'Mensagem para o usuário…' : 'Máquina offline — a mensagem fica no histórico'}" style="flex:1" required autocomplete="off"><button class="btn p">${I('send')}</button></form>
+    </div></div>`;
+  const nm = document.querySelector('.drawer .msgs');
+  if (atEnd || first) nm.scrollTop = nm.scrollHeight;
+  if (typing !== null) { $('#dchat').value = typing; $('#dchat').focus(); }
+}
+
+// ---------- actions ----------
+const link = (mid, userId) => api(`/machines/${mid}`, 'PUT', { userId }).then(load).then(() => toast(userId ? 'Usuário vinculado' : 'Vínculo removido'));
+async function dispatch(mid) {
+  const on = data.admins.filter(a => a.online);
+  if (!on.length) return toast('Nenhum técnico está com o app aberto agora', 'bad');
+  const v = await modal({ title: 'Direcionar atendimento', text: `${esc(machineName(mid))} vai abrir no app do técnico escolhido.`, ok: 'Direcionar',
+    fields: [{ name: 'adminId', label: 'Técnico (com o app aberto)', options: on.map(a => [a.id, a.name + (a.id === me.id ? ' (você)' : '')]) }] });
+  if (v) api(`/machines/${mid}/dispatch`, 'POST', v).then(() => toast('Enviado para o app do técnico'));
+}
+async function alias(mid) {
+  const m = data.machines.find(x => x.id === mid);
+  const v = await modal({ title: 'Renomear máquina', fields: [{ name: 'alias', label: 'Nome de exibição', value: m.alias || '', }], text: `Deixe vazio para usar o nome do Windows (${esc(m.info?.hostname)}).` });
+  if (v) api(`/machines/${mid}`, 'PUT', v).then(load).then(() => toast('Máquina renomeada'));
+}
+async function delMachine(mid) {
+  if (await ask('Remover máquina?', 'O app daquela máquina precisará se registrar de novo para voltar à lista.', 'Remover'))
+    api(`/machines/${mid}`, 'DELETE').then(() => { closeDrawer(); load(); toast('Máquina removida'); });
+}
+async function sendChat(mid, input) {
+  await api(`/machines/${mid}/chat`, 'POST', { text: input.value });
+  input.value = '';
+  load();
+}
+async function sendReply(tid, input) {
+  await api(`/tickets/${tid}/reply`, 'POST', { text: input.value });
+  input.value = '';
+  load();
+}
+async function userForm(uid) {
+  const u = data.users.find(x => x.id === uid) || {};
+  const v = await modal({ title: uid ? 'Editar usuário' : 'Novo usuário', ok: uid ? 'Salvar' : 'Criar', fields: [
+    { name: 'name', label: 'Nome', value: u.name, required: true }, { name: 'email', label: 'E-mail', value: u.email, type: 'email' },
+    { name: 'phone', label: 'Telefone', value: u.phone }, { name: 'department', label: 'Setor', value: u.department }] });
+  if (v) api(uid ? `/users/${uid}` : '/users', uid ? 'PUT' : 'POST', v).then(load).then(() => toast(uid ? 'Usuário atualizado' : 'Usuário criado'));
+}
+async function delUser(uid) {
+  if (await ask('Excluir usuário?', `${esc(userName(uid))} será desvinculado das máquinas.`, 'Excluir')) api(`/users/${uid}`, 'DELETE').then(load).then(() => toast('Usuário excluído'));
+}
+async function adminForm() {
+  const v = await modal({ title: 'Novo técnico', ok: 'Criar', text: 'Técnicos entram no painel e no app do técnico.', fields: [
+    { name: 'name', label: 'Nome', required: true }, { name: 'username', label: 'Login', required: true }, { name: 'password', label: 'Senha', type: 'password', required: true }] });
+  if (v) api('/admins', 'POST', v).then(load).then(() => toast('Técnico criado'));
+}
+async function delAdmin(aid) {
+  if (await ask('Excluir técnico?', `${esc(adminName(aid))} perde o acesso ao painel e ao app.`, 'Excluir')) api(`/admins/${aid}`, 'DELETE').then(load).then(() => toast('Técnico excluído'));
+}
+async function pwd(aid) {
+  const v = await modal({ title: 'Trocar senha', text: esc(adminName(aid)), fields: [{ name: 'password', label: 'Nova senha', type: 'password', required: true }] });
+  if (v) api(`/admins/${aid}`, 'PUT', v).then(() => toast('Senha alterada'));
 }
 async function agentConfig() {
   const cfg = await api('/agent-config');
   const a = Object.assign(document.createElement('a'), { download: 'config.json', href: URL.createObjectURL(new Blob([JSON.stringify(cfg, null, 2)], { type: 'application/json' })) });
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
-async function api(path, method = 'GET', body) {
-  const r = await fetch('/api' + path, { method, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: body && JSON.stringify(body) });
-  if (r.status === 401 && path !== '/login') { logout(false); throw new Error('Sessão expirada'); }
+async function publish(input) {
+  const f = input.files[0];
+  input.value = '';
+  if (!f) return;
+  const app = /admin/i.test(f.name) ? 'admin' : 'agent';
+  if (!await ask(`Publicar ${APPNAME[app].toLowerCase()}?`, `<b>${esc(f.name)}</b> (${(f.size / 1048576).toFixed(1)} MB) será instalado em todos os ${app === 'admin' ? 'apps de técnico' : 'computadores'} conectados.`, 'Publicar', false)) return;
+  toast('Enviando…');
+  const r = await fetch('/api/updates/' + app, { method: 'PUT', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/octet-stream' }, body: f });
   const j = await r.json();
-  if (!r.ok) { alert(j.error || 'Erro'); throw new Error(j.error); }
-  return j;
-}
-function logout(server = true) {
-  if (server && token) fetch('/api/logout', { method: 'POST', headers: { Authorization: 'Bearer ' + token } });
-  localStorage.clear(); sessionStorage.clear(); token = null; render();
-}
-
-async function load() {
-  [data.machines, data.users, data.tickets, data.admins, data.updates] = await Promise.all(['/machines', '/users', '/tickets', '/admins', '/updates'].map(p => api(p)));
-  render();
-}
-
-function render() {
-  if (!token) return $('#app').innerHTML = `
-    <div id="login" class="card">${LOGO}
-      <form onsubmit="login(event)"><input name="u" placeholder="Usuário" required><input name="p" type="password" placeholder="Senha" required>
-      <label class="mut" style="display:flex;gap:6px;align-items:center;margin-bottom:10px"><input type="checkbox" name="k" checked style="width:auto;margin:0"> Manter conectado</label>
-      <button class="b p" style="width:100%">Entrar</button><p class="err" id="lerr"></p></form></div>`;
-  const tabs = { machines: 'Máquinas', tickets: 'Chamados', users: 'Usuários', admins: 'Administradores' };
-  const open = data.tickets.filter(t => t.status !== 'fechado').length;
-  $('#app').innerHTML = `
-    <header>${LOGO}<nav>${Object.entries(tabs).map(([k, v]) => `<button class="${k === tab ? 'on' : ''}" onclick="tab='${k}';render()">${v}${k === 'tickets' && open ? ` (${open})` : ''}</button>`).join('')}</nav>
-      <span class="sp"></span><span>${esc(me?.name)}</span><button class="b" onclick="logout()">Sair</button></header>
-    <main>${views[tab]()}</main>`;
-  document.querySelectorAll('.msgs').forEach(m => m.scrollTop = m.scrollHeight);
-}
-
-async function login(e) {
-  e.preventDefault();
-  const r = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: e.target.u.value, password: e.target.p.value, remember: e.target.k.checked }) });
-  const j = await r.json();
-  if (!r.ok) return $('#lerr').textContent = j.error;
-  const st = e.target.k.checked ? localStorage : sessionStorage;
-  token = st.token = j.token; me = j.admin; st.me = JSON.stringify(me);
+  if (!r.ok) return toast(j.error || 'Erro', 'bad');
+  toast('Publicado — os apps estão se atualizando');
   load();
 }
 
-const userName = id => data.users.find(u => u.id === id)?.name || '—';
-const adminOpts = (sel, onlineOnly) => data.admins.filter(a => !onlineOnly || a.online).map(a => `<option value="${a.id}" ${a.id === sel ? 'selected' : ''}>${esc(a.name)}${a.online ? ' ●' : ''}</option>`).join('');
-const machineName = id => { const m = data.machines.find(x => x.id === id); return m ? (m.alias || m.info?.hostname || m.id) : '(removida)'; };
-const gb = b => b ? (b / 1024 ** 3).toFixed(1) + ' GB' : '';
-
-const views = {
-  machines: () => `
-    <div class="card"><h3>Máquinas (${data.machines.filter(m => m.online).length} online / ${data.machines.length})</h3>
-    <p><button class="b" onclick="agentConfig()">Baixar config.json dos apps</button> <span class="mut">coloque ao lado do UpDownSuporte.exe e do UpDownSuporteAdmin.exe (já leva o certificado e a chave de registro)</span></p>
-    <p><label class="b p">Publicar nova versão (.exe) <input type="file" accept=".exe" hidden onchange="publish(this)"></label>
-      <span class="mut">${Object.entries(APPNAME).map(([k, n]) => `${n}: ${data.updates[k] ? 'publicado ' + fmt(data.updates[k].at) + ' · ' + data.updates[k].sha256.slice(0, 8) : 'nenhuma versão publicada'}`).join(' · ')}</span></p>
-    <p class="mut">"Direcionar" abre a máquina no app do administrador escolhido (precisa estar com o app aberto — marcado com ●).</p>
-    <table><tr><th>Máquina</th><th>Sistema / Hardware</th><th>Rede</th><th>Usuário vinculado</th><th>Ações</th></tr>
-    ${data.machines.map(m => `<tr>
-      <td><span class="dot ${m.online ? 'on' : ''}"></span><b>${esc(m.alias || m.info?.hostname)}</b>${m.inSession ? ' <span class="tag sess">em sessão</span>' : ''}
-        <div class="mut">ID ${m.id} · login Windows: ${esc(m.info?.winUser)}</div><div class="mut">visto ${fmt(m.lastSeen)}</div></td>
-      <td>${esc(m.info?.os)}<div class="mut">${esc(m.info?.cpu)} · ${m.info?.cores || ''} núcleos</div>
-        <div class="mut">RAM ${gb(m.info?.ramTotal)} (${m.info?.ramPercent ?? '?'}% uso) · Disco ${gb(m.info?.diskFree)} livres de ${gb(m.info?.diskTotal)}</div></td>
-      <td>${esc(m.ip)}<div class="mut">local ${esc(m.info?.localIp)}</div></td>
-      <td><select onchange="api('/machines/${m.id}','PUT',{userId:this.value}).then(load)"><option value="">— nenhum —</option>
-        ${data.users.map(u => `<option value="${u.id}" ${u.id === m.userId ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}</select></td>
-      <td><div class="row">
-        <select id="disp-${m.id}"><option value="">Direcionar a…</option>${adminOpts(null, true)}</select>
-        <button class="b" onclick="dispatch('${m.id}')">Enviar</button>
-        <button class="b" onclick="alias('${m.id}')">Renomear</button>
-        <button class="b d" onclick="confirm('Remover máquina? O agente precisará se registrar de novo.') && api('/machines/${m.id}','DELETE').then(load)">Remover</button></div></td>
-    </tr>`).join('') || '<tr><td colspan=5 class="mut">Nenhuma máquina registrada. Instale o agente nos computadores.</td></tr>'}
-    </table></div>`,
-
-  tickets: () => {
-    const list = [...data.tickets].sort((a, b) => (a.status === 'fechado') - (b.status === 'fechado') || b.updatedAt.localeCompare(a.updatedAt));
-    const t = data.tickets.find(x => x.id === selTicket);
-    return `<div class="grid">
-      <div class="card list" style="padding:0">${list.map(x => `<div class="it ${x.id === selTicket ? 'sel' : ''}" onclick="selTicket='${x.id}';render()">
-        <div class="row"><b>#${x.number} ${esc(x.title)}</b><span class="sp"></span><span class="tag ${x.status}">${STATUS[x.status]}</span></div>
-        <div class="mut">${esc(userName(x.userId))} · ${esc(machineName(x.machineId))} · ${fmt(x.updatedAt)}</div></div>`).join('') || '<div class="it mut">Nenhum chamado</div>'}</div>
-      <div class="card">${t ? `
-        <div class="row"><h3 style="margin:0">#${t.number} ${esc(t.title)}</h3></div>
-        <p class="mut">${esc(userName(t.userId))} · máquina ${esc(machineName(t.machineId))} · aberto ${fmt(t.createdAt)}</p>
-        <div class="row">
-          Status <select onchange="api('/tickets/${t.id}','PUT',{status:this.value}).then(load)">${Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${k === t.status ? 'selected' : ''}>${v}</option>`).join('')}</select>
-          Responsável <select onchange="api('/tickets/${t.id}','PUT',{assignedTo:this.value}).then(load)"><option value="">— ninguém —</option>${adminOpts(t.assignedTo)}</select>
-        </div>
-        <div class="msgs">${t.messages.map(m => `<div class="msg ${m.side}"><div class="mut">${esc(m.from)} · ${fmt(m.at)}</div>${esc(m.text).replace(/\n/g, '<br>')}</div>`).join('')}</div>
-        <form class="row" onsubmit="event.preventDefault(); api('/tickets/${t.id}/reply','POST',{text:this.r.value}).then(()=>{this.r.value='';load()})">
-          <textarea id="reply" name="r" rows="2" style="flex:1" placeholder="Responder ao usuário…" required></textarea><button class="b p">Enviar</button></form>
-      ` : '<p class="mut">Selecione um chamado.</p>'}</div></div>`;
-  },
-
-  users: () => `
-    <div class="card"><h3>Novo usuário</h3>
-      <form class="row" onsubmit="event.preventDefault(); api('/users','POST',Object.fromEntries(new FormData(this))).then(()=>{this.reset();load()})">
-        <input name="name" placeholder="Nome" required><input name="email" placeholder="E-mail"><input name="phone" placeholder="Telefone"><input name="department" placeholder="Setor">
-        <button class="b p">Criar</button></form></div>
-    <div class="card"><table><tr><th>Nome</th><th>Contato</th><th>Setor</th><th>Máquinas</th><th></th></tr>
-    ${data.users.map(u => `<tr><td><b>${esc(u.name)}</b></td><td>${esc(u.email)}<div class="mut">${esc(u.phone)}</div></td><td>${esc(u.department)}</td>
-      <td>${data.machines.filter(m => m.userId === u.id).map(m => `<span class="dot ${m.online ? 'on' : ''}"></span>${esc(m.alias || m.info?.hostname)}`).join('<br>') || '<span class="mut">nenhuma</span>'}</td>
-      <td><button class="b" onclick="editUser('${u.id}')">Editar</button> <button class="b d" onclick="confirm('Excluir usuário?') && api('/users/${u.id}','DELETE').then(load)">Excluir</button></td></tr>`).join('')}
-    </table><p class="mut">Para vincular um usuário a uma máquina, use a coluna "Usuário vinculado" na aba Máquinas.</p></div>`,
-
-  admins: () => `
-    <div class="card"><h3>Novo administrador</h3>
-      <form class="row" onsubmit="event.preventDefault(); api('/admins','POST',Object.fromEntries(new FormData(this))).then(()=>{this.reset();load()})">
-        <input name="name" placeholder="Nome"><input name="username" placeholder="Login" required><input name="password" type="password" placeholder="Senha" required>
-        <button class="b p">Criar</button></form></div>
-    <div class="card"><table><tr><th>Nome</th><th>Login</th><th>App</th><th></th></tr>
-    ${data.admins.map(a => `<tr><td>${esc(a.name)}</td><td>${esc(a.username)}</td><td><span class="dot ${a.online ? 'on' : ''}"></span>${a.online ? 'aberto' : 'fechado'}</td>
-      <td><button class="b" onclick="pwd('${a.id}')">Trocar senha</button> ${a.id !== me.id ? `<button class="b d" onclick="confirm('Excluir administrador?') && api('/admins/${a.id}','DELETE').then(load)">Excluir</button>` : ''}</td></tr>`).join('')}
-    </table></div>`,
-};
-
-function dispatch(mid) {
-  const adminId = $('#disp-' + mid).value;
-  if (!adminId) return alert('Escolha um administrador');
-  api(`/machines/${mid}/dispatch`, 'POST', { adminId }).then(() => alert('Enviado ao app do administrador'));
-}
-function alias(mid) { const v = prompt('Nome de exibição da máquina:'); if (v !== null) api(`/machines/${mid}`, 'PUT', { alias: v }).then(load); }
-function pwd(aid) { const v = prompt('Nova senha:'); if (v) api(`/admins/${aid}`, 'PUT', { password: v }).then(() => alert('Senha alterada')); }
-function editUser(uid) {
-  const u = data.users.find(x => x.id === uid), r = {};
-  for (const [k, label] of [['name', 'Nome'], ['email', 'E-mail'], ['phone', 'Telefone'], ['department', 'Setor']]) {
-    const v = prompt(label, u[k]); if (v === null) return; r[k] = v;
-  }
-  api(`/users/${uid}`, 'PUT', r).then(load);
-}
-
+document.addEventListener('keydown', e => e.key === 'Escape' && drawer && !$('#dlg .modal') && closeDrawer());
 render();
 if (token) load();
 // shortcut: panel polls every 5s instead of a live socket; fine for a helpdesk-sized team.
-// skips while the admin is typing/choosing so the form isn't wiped.
-setInterval(() => token && !['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement?.tagName) && load().catch(() => {}), 5000);
+// skips while a dialog is open or the admin is choosing/typing in a form, so nothing is wiped.
+setInterval(() => token && !$('#dlg .modal') && !(['SELECT', 'TEXTAREA'].includes(document.activeElement?.tagName) || (document.activeElement?.tagName === 'INPUT' && !['mq', 'tq', 'uq', 'dchat'].includes(document.activeElement.id)))
+  && load().catch(() => {}), 5000);
 </script>
 </body>
 </html>

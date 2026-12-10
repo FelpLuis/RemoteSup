@@ -141,7 +141,10 @@ class Link:
 
 
 # ---------------- UpDown visual identity ----------------
-NAVY, DEEP, BLUE, CYAN, LILAC, BG = "#1b0688", "#01017a", "#2100cf", "#00bff2", "#c16ffd", "#f5f4fb"
+NAVY, DEEP, BLUE, CYAN, LILAC, BG = "#1b0688", "#01017a", "#2100cf", "#00bff2", "#c16ffd", "#f4f3fa"
+TXT, MUTED, LINE, CARD, SOFT = "#14103a", "#6e6893", "#e2def0", "#ffffff", "#f7f6fc"
+OK, BAD, WARN = "#12a150", "#dc2626", "#c26a05"
+FONT = "Segoe UI"
 
 
 def asset(name):
@@ -150,7 +153,7 @@ def asset(name):
 
 
 def brand(root, subtitle):
-    """Icon, ttk colors and the 'updown' header bar for a Tk root window."""
+    """Icon, ttk styles and the 'updown' header bar for a Tk root window. Returns the bar (pack extra widgets right)."""
     import tkinter as tk
     from tkinter import ttk
 
@@ -161,21 +164,176 @@ def brand(root, subtitle):
     root.configure(bg=BG)
     st = ttk.Style(root)
     st.theme_use("clam")
-    st.configure(".", background=BG, foreground="#120b3d", fieldbackground="white", font=("Segoe UI", 10))
-    st.configure("TButton", background=BLUE, foreground="white", borderwidth=0, padding=(10, 5))
-    st.map("TButton", background=[("active", NAVY), ("pressed", DEEP)])
-    st.configure("TNotebook", background=BG, borderwidth=0)
-    st.configure("TNotebook.Tab", background="#e4e1f2", foreground=NAVY, padding=(14, 6))
-    st.map("TNotebook.Tab", background=[("selected", NAVY)], foreground=[("selected", "white")])
-    st.configure("Treeview", rowheight=26)
-    st.configure("Treeview.Heading", background=NAVY, foreground="white", relief="flat")
-    st.map("Treeview", background=[("selected", BLUE)])
-    st.configure("TCheckbutton", background=BG)
+    st.configure(".", background=BG, foreground=TXT, fieldbackground="white", font=(FONT, 10), bordercolor=LINE,
+                 lightcolor=LINE, darkcolor=LINE, troughcolor=SOFT, focuscolor=BLUE)
+    # buttons: primary (default), Ghost (white), Danger
+    st.configure("TButton", background=BLUE, foreground="white", borderwidth=0, padding=(14, 7), font=(FONT, 10, "bold"))
+    st.map("TButton", background=[("disabled", "#b9b3dd"), ("pressed", DEEP), ("active", NAVY)], foreground=[("disabled", "white")])
+    st.configure("Ghost.TButton", background="white", foreground=NAVY, borderwidth=1, bordercolor=LINE, padding=(12, 6), font=(FONT, 10))
+    st.map("Ghost.TButton", background=[("pressed", "#e9e5f8"), ("active", SOFT)], foreground=[("disabled", "#b0aacb")], bordercolor=[("active", "#cfc8ee")])
+    st.configure("Danger.TButton", background="white", foreground=BAD, borderwidth=1, bordercolor="#f3c5c5", padding=(12, 6), font=(FONT, 10))
+    st.map("Danger.TButton", background=[("pressed", "#fbdcdc"), ("active", "#fdeeee")])
+    st.configure("TEntry", padding=(8, 6), bordercolor=LINE, lightcolor=LINE)
+    st.map("TEntry", bordercolor=[("focus", BLUE)], lightcolor=[("focus", BLUE)])
+    st.configure("TCombobox", padding=(6, 4), arrowsize=14)
+    st.map("TCombobox", fieldbackground=[("readonly", "white")], bordercolor=[("focus", BLUE)])
+    st.configure("TCheckbutton", background=BG, foreground=TXT)
+    st.configure("Card.TCheckbutton", background=CARD)
+    st.configure("TNotebook", background=BG, borderwidth=0, tabmargins=(12, 8, 12, 0))
+    st.configure("TNotebook.Tab", background=BG, foreground=MUTED, padding=(16, 8), borderwidth=0, font=(FONT, 10, "bold"))
+    st.map("TNotebook.Tab", background=[("selected", CARD), ("active", "#ebe8f6")], foreground=[("selected", NAVY)],
+           lightcolor=[("selected", CARD)], expand=[("selected", (0, 0, 0, 0))])
+    st.configure("TFrame", background=BG)
+    st.configure("Card.TFrame", background=CARD)
+    st.configure("TLabel", background=BG, foreground=TXT)
+    st.configure("Card.TLabel", background=CARD)
+    st.configure("Muted.TLabel", background=BG, foreground=MUTED, font=(FONT, 9))
+    st.configure("CardMuted.TLabel", background=CARD, foreground=MUTED, font=(FONT, 9))
+    st.configure("Title.TLabel", background=CARD, foreground=TXT, font=(FONT, 15, "bold"))
+    st.configure("H.TLabel", background=CARD, foreground=TXT, font=(FONT, 11, "bold"))
+    st.configure("Treeview", rowheight=32, background="white", fieldbackground="white", borderwidth=0, font=(FONT, 10))
+    st.configure("Treeview.Heading", background=SOFT, foreground=MUTED, relief="flat", borderwidth=0, padding=(8, 7), font=(FONT, 9, "bold"))
+    st.map("Treeview.Heading", background=[("active", "#ece9f7")])
+    st.map("Treeview", background=[("selected", "#e6e0ff")], foreground=[("selected", NAVY)])
+    st.layout("Treeview", [("Treeview.treearea", {"sticky": "nswe"})])  # no sunken border
+    st.configure("Vertical.TScrollbar", background=SOFT, bordercolor=BG, arrowsize=0, troughcolor=BG, gripcount=0)
+    st.map("Vertical.TScrollbar", background=[("active", "#d9d4ef")])
+    st.configure("TPanedwindow", background=BG)
 
-    bar = tk.Frame(root, bg=NAVY, height=48)
+    bar = tk.Frame(root, bg=NAVY, height=54)
     bar.pack(fill="x", side="top")
-    font = ("Segoe UI", 18, "bold")
-    tk.Label(bar, text="up", fg=CYAN, bg=NAVY, font=font, padx=0, bd=0).pack(side="left", padx=(14, 0), pady=6)
+    bar.pack_propagate(False)
+    font = (FONT, 18, "bold")
+    tk.Label(bar, text="up", fg=CYAN, bg=NAVY, font=font, padx=0, bd=0).pack(side="left", padx=(16, 0))
     tk.Label(bar, text="down", fg="white", bg=NAVY, font=font, padx=0, bd=0).pack(side="left")
-    tk.Label(bar, text=subtitle, fg=LILAC, bg=NAVY, font=("Segoe UI", 10)).pack(side="left", padx=8, pady=(10, 0))
+    tk.Label(bar, text=subtitle.upper(), fg=LILAC, bg=NAVY, font=(FONT, 8, "bold")).pack(side="left", padx=10, pady=(8, 0))
     return bar
+
+
+class StatusPill:
+    """Rounded-looking connection badge for the header bar: set('Conectado', 'ok'|'bad'|'warn')."""
+    COLORS = {"ok": ("#1f7a4d", "#bff3d6"), "bad": ("#7a1f2e", "#ffd2d2"), "warn": ("#6b4a12", "#ffe3a8")}
+
+    def __init__(self, bar):
+        import tkinter as tk
+        self.w = tk.Label(bar, font=(FONT, 9, "bold"), padx=10, pady=3, bd=0)
+        self.w.pack(side="right", padx=12)
+
+    def set(self, text, kind="ok"):
+        bg, fg = self.COLORS[kind]
+        self.w.config(text="● " + text, bg=bg, fg=fg)
+
+
+def header_button(bar, text, command):
+    """Flat button that sits on the navy header bar."""
+    import tkinter as tk
+    b = tk.Label(bar, text=text, bg=NAVY, fg="#cfc8f5", font=(FONT, 10), padx=10, pady=4, cursor="hand2")
+    b.bind("<Button-1>", lambda e: command())
+    b.bind("<Enter>", lambda e: b.config(fg="white", bg="#2a169b"))
+    b.bind("<Leave>", lambda e: b.config(fg="#cfc8f5", bg=NAVY))
+    b.pack(side="right", padx=(0, 6))
+    return b
+
+
+def card(parent, **pack):
+    """White panel with a thin border; returns the inner frame."""
+    import tkinter as tk
+    outer = tk.Frame(parent, bg=LINE, bd=0)
+    outer.pack(**pack)
+    inner = tk.Frame(outer, bg=CARD)
+    inner.pack(fill="both", expand=True, padx=1, pady=1)
+    return inner
+
+
+def stripe(tree):
+    """Zebra rows + status colors for a Treeview; call after inserting rows."""
+    tree.tag_configure("odd", background="#faf9fe")
+    tree.tag_configure("off", foreground="#9b96b8")
+    tree.tag_configure("aberto", foreground=BAD)
+    tree.tag_configure("em_atendimento", foreground=WARN)
+    tree.tag_configure("fechado", foreground="#9b96b8")
+    for n, iid in enumerate(tree.get_children()):
+        tags = [t for t in tree.item(iid, "tags") if t != "odd"]
+        tree.item(iid, tags=tags + (["odd"] if n % 2 else []))
+
+
+class ChatView:
+    """Scrollable conversation with real bubbles: mine on the right (blue), theirs on the left (white)."""
+
+    def __init__(self, parent, empty="Nenhuma mensagem ainda"):
+        import tkinter as tk
+        from tkinter import ttk
+        self.frame = tk.Frame(parent, bg=SOFT, highlightthickness=1, highlightbackground=LINE)
+        self.text = tk.Text(self.frame, height=4, bg=SOFT, bd=0, highlightthickness=0, state="disabled", cursor="arrow", padx=12, pady=10, wrap="word",
+                            font=(FONT, 10))
+        sb = ttk.Scrollbar(self.frame, orient="vertical", command=self.text.yview)
+        self.text.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        self.text.pack(side="left", fill="both", expand=True)
+        self.text.tag_configure("me", justify="right", spacing3=10)
+        self.text.tag_configure("them", justify="left", spacing3=10)
+        self.text.tag_configure("system", justify="center", spacing3=10)
+        self.empty, self.labels = empty, []
+        self.text.bind("<Configure>", lambda e: self._rewrap())
+        self.clear()
+
+    def pack(self, **kw):
+        self.frame.pack(**kw)
+
+    def _scroll(self, e):
+        self.text.yview_scroll(int(-e.delta / 120) or (-1 if e.num == 4 else 1), "units")
+
+    def _wrap(self):
+        return max(160, int(self.text.winfo_width() * 0.68))
+
+    def _rewrap(self):
+        w = self._wrap()
+        for lb in self.labels:
+            lb.config(wraplength=w)
+
+    def clear(self):
+        self.text.config(state="normal")
+        self.text.delete("1.0", "end")
+        for lb in self.labels:
+            lb.master.destroy()
+        self.labels = []
+        self.text.insert("end", self.empty + "\n", "system")
+        self.text.tag_add("hint", "1.0", "end")
+        self.text.tag_configure("hint", foreground=MUTED)
+        self.text.config(state="disabled")
+        self.count = 0
+
+    def add(self, who, text, when="", side="them"):
+        import tkinter as tk
+        self.text.config(state="normal")
+        if self.count == 0:
+            self.text.delete("1.0", "end")
+        self.count += 1
+        mine = side == "me"
+        box = tk.Frame(self.text, bg=SOFT)
+        bub = tk.Label(box, text=text, justify="left", anchor="w", wraplength=self._wrap(), font=(FONT, 10), padx=12, pady=7,
+                       bg=BLUE if mine else CARD, fg="white" if mine else TXT,
+                       highlightthickness=0 if mine else 1, highlightbackground=LINE)
+        bub.pack(anchor="e" if mine else "w")
+        meta = tk.Label(box, text=" · ".join(x for x in (who, when) if x), font=(FONT, 8), fg=MUTED, bg=SOFT)
+        meta.pack(anchor="e" if mine else "w", pady=(2, 0))
+        for w in (box, bub, meta):
+            w.bind("<MouseWheel>", self._scroll)
+            w.bind("<Button-4>", self._scroll)
+            w.bind("<Button-5>", self._scroll)
+        self.labels.append(bub)
+        start = self.text.index("end-1c")
+        self.text.window_create("end", window=box)
+        self.text.insert("end", "\n")
+        self.text.tag_add("me" if mine else ("system" if side == "system" else "them"), start, "end-1c")
+        self.text.config(state="disabled")
+        self.text.see("end")
+
+
+def when(iso):
+    """'2026-12-10T15:03:00.000Z' -> '10/12 15:03' (local time)."""
+    import datetime
+    try:
+        return datetime.datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone().strftime("%d/%m %H:%M")
+    except (ValueError, AttributeError):
+        return ""
