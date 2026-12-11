@@ -176,9 +176,10 @@ def rounded(w, h, r, fill, outline=None, corner=None):
 
 def _element(st, name, r, states, **kw):
     """ttk image element stretched 9-slice style; states: [(statespec or '', fill, outline)], the first is the default."""
-    size = 2 * r + 4
+    size = 2 * r + 124  # Tk fills a stretched element by tiling its middle: a tiny middle means thousands of draws per big card
     imgs = [(spec, rounded(size, size, r, fill, line, kw.get("corner"))) for spec, fill, line in states]
-    st.element_create(name, "image", imgs[0][1], *[(spec, img) for spec, img in imgs[1:]], border=r + 1, padding=3, sticky="nsew")  # padding: inner room, separate from the stretch border
+    st.element_create(name, "image", imgs[0][1], *[(spec, img) for spec, img in imgs[1:]], border=r + 1, padding=3, sticky="nsew",
+                      width=2 * r + 4, height=2 * r + 4)  # minimum size stays small; the big image is only for fast tiling  # padding: inner room, separate from the stretch border
 
 
 def style(root):
