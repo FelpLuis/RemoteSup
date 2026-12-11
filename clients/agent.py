@@ -21,7 +21,7 @@ import pyautogui
 from PIL import Image
 
 from common import (BAD, BG, asset, CARD, CYAN, FONT, LILAC, LINE, MUTED, SIDE, SOFT, TXT, ChatView, Link, Shell, StatusPill, app_dir,
-                    card, data_dir, entry_row, load_json, save_json, stripe, tile, update_exe, when)
+                    card, data_dir, entry_row, load_json, px, save_json, stripe, tile, update_exe, when)
 
 pyautogui.FAILSAFE = False  # admin's mouse in a corner must not abort input
 pyautogui.PAUSE = 0
@@ -181,8 +181,8 @@ class App:
     def __init__(self, root):
         self.root, self.tickets, self.sel, self._last = root, [], None, []
         root.title("UpDown Suporte")
-        root.geometry("900x620")
-        root.minsize(520, 480)
+        root.geometry(f"{px(900)}x{px(620)}")
+        root.minsize(px(520), px(480))
         sh = self.shell = Shell(root, "suporte remoto")
         self.pill = StatusPill(sh.footer, bg=SIDE, side="left")
         self.pill.set("Conectando…", "warn")
@@ -258,7 +258,7 @@ class App:
     def relayout(self, width):
         """Action tiles side by side when there is room, stacked when narrow; info cards always 2 columns."""
         cw, wide = width - 52, width >= 700  # 52 = page padding
-        self.pill.compact(self.root.winfo_width() < Shell.COMPACT)
+        self.pill.compact(self.root.winfo_width() < px(Shell.COMPACT))
         self.home_note.config(wraplength=max(200, cw))
         for t in self.tiles:
             t.wrap.config(wraplength=max(140, (cw - 12) // 2 - 90 if wide else cw - 90))
@@ -282,8 +282,7 @@ class App:
         self.root.focus_force()
 
     def alert(self, key):
-        self.show()
-        self.root.bell()
+        # never pop the window up by itself: it only opens when the user clicks the tray icon
         if self.shell.current != key:
             self.shell.badge(key, "●")  # unread marker until the page is opened
 
@@ -338,7 +337,6 @@ class App:
         if admin:
             self.banner_text.config(text=f"●  {admin} está acessando este computador")
             self.banner.pack(fill="x", padx=26, pady=(16, 0))
-            self.root.deiconify()
         else:
             self.banner.pack_forget()
 
