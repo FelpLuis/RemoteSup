@@ -187,12 +187,12 @@ class Viewer:
         self.fs.config(text="Sair da tela cheia" if full else "Tela cheia")
 
     def start(self):
-        self.waiting = False
+        self.waiting = self.live = False
         self.app.link.send({"type": "session_start", "machineId": self.mid})
 
     def ended(self, m):
         if self.keep.get() and not m.get("final"):  # never retry when the user ended it or another tech holds it
-            self.waiting = True  # App retries when the machine shows up online again
+            self.waiting, self.live = True, False  # App retries when the machine shows up online again
             self.info.config(text=f"{m.get('reason', '')} — aguardando a máquina voltar para reconectar…", fg="#ffd27a")
         else:
             self.close(notify=False)
@@ -225,9 +225,16 @@ class Viewer:
         scale = min(W / im.width, H / im.height)
         w, h = max(int(im.width * scale), 1), max(int(im.height * scale), 1)
         self.box = ((W - w) / 2, (H - h) / 2, w, h)  # image is centered in the label
-        self.photo = ImageTk.PhotoImage(im.resize((w, h), Image.BILINEAR))
-        self.screen.config(image=self.photo)
-        self.info.config(text="● Conectado — clique na tela para usar o teclado", fg=CYAN)
+        im.draft("RGB", (w, h))  # JPEG decodes straight at 1/2, 1/4.. size when shrinking: much less CPU and memory
+        im = im if im.size == (w, h) else im.resize((w, h), Image.BILINEAR)
+        if self.photo and self.photo.width() == w and self.photo.height() == h:
+            self.photo.paste(im)  # reuse the Tk image instead of allocating one per frame
+        else:
+            self.photo = ImageTk.PhotoImage(im)
+            self.screen.config(image=self.photo)
+        if not self.live:
+            self.live = True
+            self.info.config(text="● Conectado — clique na tela para usar o teclado", fg=CYAN)
 
     def close(self, notify=True):
         if notify:
@@ -278,6 +285,7 @@ class App:
         self.root, self.api, self.admin = root, api, admin
         self.machines, self.tickets, self.admins = [], [], []
         self.viewers, self.chats, self.q, self._shown = {}, {}, queue.Queue(), None
+        self._loading, self._again, self._seen, self._focus, self._lay = False, False, None, None, None
         root.deiconify()
         root.title(f"UpDown Suporte — {admin['name']}")
         root.geometry("1180x720")
@@ -373,14 +381,20 @@ class App:
     def relayout(self, width):
         """Hide minor columns and stack the ticket list over the conversation when the window is narrow."""
         small = self.root.winfo_width() < Shell.COMPACT
+        cols = 4 if width >= 700 else 2  # metric cards: one row, or 2x2 when narrow
+        ncol = 5 if width >= 900 else 4 if width >= 700 else 3
+        if (small, cols, ncol) == self._lay:
+            return self._stack(width >= 880)
+        self._lay = (small, cols, ncol)
         self.pill.compact(small)
         self.who.config(text=admin_initials(self.admin["name"]) if small else self.admin["name"])
-        self.mtree.configure(displaycolumns=("nome", "usuario", "status", "so", "ip")[:5 if width >= 900 else 4 if width >= 700 else 3])
-        cols = 4 if width >= 700 else 2  # metric cards: one row, or 2x2 when narrow
+        self.mtree.configure(displaycolumns=("nome", "usuario", "status", "so", "ip")[:ncol])
         for i, b in enumerate(self.stat_boxes):
             b.grid(row=i // cols, column=i % cols, padx=(0 if i % cols == 0 else 12, 0), pady=(0, 0 if cols == 4 else 12))
         b.master.columnconfigure((2, 3), weight=1 if cols == 4 else 0, uniform="s" if cols == 4 else "")
-        wide = width >= 880
+        self._stack(width >= 880)
+
+    def _stack(self, wide):
         if wide == self.layout:
             return
         self.layout = wide
@@ -406,11 +420,41 @@ class App:
 
     # ---- data ----
     def refresh(self):
+        """Load in a worker thread so the window never waits on the network; a burst of refreshes becomes one more load."""
+        if self._loading:
+            self._again = True
+            return
+        self._loading, self._again = True, False
+        threading.Thread(target=self._fetch, daemon=True).start()
+
+    def _fetch(self):
         try:
-            self.machines, self.tickets, self.admins = self.api("/machines"), self.api("/tickets"), self.api("/admins")
+            self.q.put({"type": "_data", "data": (self.api("/machines"), self.api("/tickets"), self.api("/admins"))})
         except Exception as e:
-            self.status.config(text=f"Erro ao carregar dados: {e}")
-        self.render()
+            self.q.put({"type": "_data", "error": str(e)})
+
+    def loaded(self, m):
+        self._loading = False
+        if self._again:
+            self.refresh()
+        if "error" in m:
+            return self.status.config(text=f"Erro ao carregar dados: {m['error']}")
+        if self.status.cget("text").startswith("Erro ao carregar"):
+            self.status.config(text="")
+        seen = json.dumps(m["data"], sort_keys=True)
+        if seen != self._seen:  # most refresh events change nothing we show: skip rebuilding the lists
+            self._seen = seen
+            self.machines, self.tickets, self.admins = m["data"]
+            self.render()
+        online = {x["id"] for x in self.machines if x["online"]}
+        for v in list(self.viewers.values()):
+            if v.waiting and v.mid in online:
+                v.start()
+        tid, self._focus = self._focus, None
+        if tid and self.ttree.exists(tid):
+            self.shell.select("tickets")
+            self.ttree.selection_set(tid)
+            self.ttree.see(tid)
 
     def mname(self, mid):
         m = next((x for x in self.machines if x["id"] == mid), None)
@@ -570,10 +614,8 @@ class App:
             self.root.destroy()
         elif t == "refresh":
             self.refresh()
-            online = {m["id"] for m in self.machines if m["online"]}
-            for v in list(self.viewers.values()):
-                if v.waiting and v.mid in online:
-                    v.start()
+        elif t == "_data":
+            self.loaded(m)
         elif t == "chat":
             if m["machineId"] not in self.chats and m.get("side") == "user":
                 self.open_chat(m["machineId"])  # history load already includes this message
@@ -585,14 +627,11 @@ class App:
             if v:
                 v.ended(m)
         elif t == "dispatch":
+            self._focus = m.get("ticketId")  # selected once the reload that brings the ticket lands
             self.refresh()
             self.root.deiconify()
             self.root.lift()
             self.root.bell()
-            if m.get("ticketId") and self.ttree.exists(m["ticketId"]):
-                self.shell.select("tickets")
-                self.ttree.selection_set(m["ticketId"])
-                self.ttree.see(m["ticketId"])
             if messagebox.askyesno("Atendimento direcionado", f"{m.get('by')} direcionou {self.mname(m['machineId'])} para você.\n\nConectar agora?"):
                 self.connect(m["machineId"])
 

@@ -1,6 +1,7 @@
 """Shared by the agent and the admin app: config paths and a self-reconnecting WebSocket link."""
 import glob
 import hashlib
+import functools
 import json
 import os
 import ssl
@@ -50,7 +51,11 @@ def pinned_cert():
 
 def ssl_context():
     """Trust only the pinned certificate when there is one (self-signed on a bare IP), else the normal CA store."""
-    data = pinned_cert()
+    return _ssl_context(pinned_cert())
+
+
+@functools.lru_cache(maxsize=4)
+def _ssl_context(data):  # building a context loads the system CA store: slow on Windows, so reuse it per pinned cert
     if not data:
         return ssl.create_default_context()
     ctx = ssl.create_default_context(cadata=data.decode() if data.lstrip().startswith(b"-----") else data)
@@ -464,7 +469,8 @@ class Shell:
         self.subtitle.pack(fill="x")
         self.content = tk.Frame(main, bg=BG)
         self.content.pack(fill="both", expand=True, padx=26, pady=(0, 22))
-        main.bind("<Configure>", self._resize)
+        self._width, self._job = None, None
+        main.bind("<Configure>", self._schedule)
 
     def page(self, key, title, icon, subtitle=""):
         import tkinter as tk
@@ -535,7 +541,17 @@ class Shell:
         else:
             p["bd"].pack_forget()
 
-    def _resize(self, e):
+    def _schedule(self, e):
+        """Lay out once the window stops changing size, not on every drag event."""
+        if e.width != self._width:
+            self._width = e.width
+            if self._job:
+                self.root.after_cancel(self._job)
+            self._job = self.root.after(60 if self.compact is not None else 0, self._resize)
+
+    def _resize(self):
+        self._job = None
+        width = self._width
         compact = self.root.winfo_width() < self.COMPACT
         if compact != self.compact:
             self.compact = compact
@@ -553,9 +569,9 @@ class Shell:
                 self.logo.config(image=self.logo.image) if hasattr(self.logo, "image") else None
                 self.logo.pack_configure(padx=18)
                 self.sub.pack(anchor="w", padx=21, pady=(0, 22), after=self.logo)
-        self._head(e.width)
+        self._head(width)
         for cb in self.on_resize:
-            cb(e.width)
+            cb(width)
 
 
 def stripe(tree):
