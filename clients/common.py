@@ -13,6 +13,13 @@ import urllib.request
 
 import websocket  # websocket-client
 
+if sys.platform == "win32":
+    try:  # crisp text on scaled displays (125%, 150%...) instead of Windows stretching a blurry bitmap
+        import ctypes
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)
+    except Exception:
+        pass
+
 
 def app_dir():
     return os.path.dirname(sys.executable if getattr(sys, "frozen", False) else os.path.abspath(__file__))
@@ -152,12 +159,25 @@ TXT, MUTED, HOVER, SEL = "#eceaff", "#8f8ac0", "#1a1650", "#1e1a5c"
 OK, BAD, WARN = "#22c55e", "#ef4444", "#f59e0b"
 FONT = "Segoe UI"
 # nav icons: Segoe MDL2 Assets glyphs on Windows, plain symbols elsewhere
-ICONS = {"home": ("", "⌂"), "chat": ("", "✉"), "ticket": ("", "☰"), "pc": ("", "▭"), "out": ("", "⏻")}
+ICONS = {"home": ("", "⌂"), "chat": ("", "✉"), "ticket": ("", "☰"), "pc": ("", "▭"), "out": ("", "⏻"),
+         "min": ("", "—"), "max": ("", "□"), "restore": ("", "❐"), "close": ("", "✕")}
 
 
 def asset(name):
     # PyInstaller --onefile unpacks --add-data files under sys._MEIPASS
     return os.path.join(getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__))), "assets", name)
+
+
+_scale = None
+
+
+def px(n):
+    """Design pixels (96 dpi) -> screen pixels, so sizes keep their proportion to the text on scaled displays."""
+    global _scale
+    if _scale is None:
+        import tkinter as tk
+        _scale = tk._default_root.winfo_fpixels("1i") / 96
+    return int(n * _scale)
 
 
 _imgs = []  # PhotoImages used by ttk styles; Tk drops images nobody references
@@ -264,7 +284,7 @@ def style(root):
     st.configure("CardMuted.TLabel", background=CARD, foreground=MUTED, font=(FONT, 9))
     st.configure("Title.TLabel", background=CARD, foreground=TXT, font=(FONT, 16, "bold"))
     st.configure("H.TLabel", background=CARD, foreground=TXT, font=(FONT, 11, "bold"))
-    st.configure("Treeview", rowheight=38, background=CARD, fieldbackground=CARD, foreground=TXT, borderwidth=0, font=(FONT, 10))
+    st.configure("Treeview", rowheight=px(38), background=CARD, fieldbackground=CARD, foreground=TXT, borderwidth=0, font=(FONT, 10))
     st.configure("Treeview.Heading", background=CARD, foreground=MUTED, relief="flat", borderwidth=0, padding=(10, 10), font=(FONT, 8, "bold"))
     st.map("Treeview.Heading", background=[("active", CARD)])
     st.map("Treeview", background=[("selected", SEL)], foreground=[("selected", CYAN)])
@@ -396,14 +416,21 @@ def tile(parent, icon, title, text, command, accent=CYAN):
     return box
 
 
-def stat(parent, label, color=CYAN):
-    """Small rounded metric card; returns (frame, set_value)."""
+def stat(parent, label, color=CYAN, short=None):
+    """Small rounded metric card; returns (frame, set_value). frame.compact(bool) shrinks it for small windows."""
     import tkinter as tk
     from tkinter import ttk
     box = ttk.Frame(parent, style="Round.TFrame", padding=(16, 10))
     v = tk.Label(box, text="0", bg=CARD, fg=color, font=(FONT, 22, "bold"), anchor="w")
     v.pack(fill="x")
-    tk.Label(box, text=label.upper(), bg=CARD, fg=MUTED, font=(FONT, 8, "bold"), anchor="w").pack(fill="x", pady=(0, 2))
+    lb = tk.Label(box, text=label.upper(), bg=CARD, fg=MUTED, font=(FONT, 8, "bold"), anchor="w")
+    lb.pack(fill="x", pady=(0, 2))
+
+    def compact(on):
+        box.config(padding=(12, 4) if on else (16, 10))
+        v.config(font=(FONT, 15 if on else 22, "bold"))
+        lb.config(text=(short or label if on else label).upper())
+    box.compact = compact
     return box, lambda n: v.config(text=str(n))
 
 
@@ -435,7 +462,7 @@ class Shell:
         import tkinter as tk
         style(root)
         self.root, self.pages, self.current, self.on_select, self.on_resize, self.compact = root, {}, None, None, [], None
-        self.side = tk.Frame(root, bg=SIDE, width=220)
+        self.side = tk.Frame(root, bg=SIDE, width=px(220))
         self.side.pack(side="left", fill="y")
         self.side.pack_propagate(False)
         tk.Frame(root, bg=LINE, width=1).pack(side="left", fill="y")
@@ -553,10 +580,10 @@ class Shell:
     def _resize(self):
         self._job = None
         width = self._width
-        compact = self.root.winfo_width() < self.COMPACT
+        compact = self.root.winfo_width() < px(self.COMPACT)
         if compact != self.compact:
             self.compact = compact
-            self.side.config(width=74 if compact else 220)
+            self.side.config(width=px(74 if compact else 220))
             for p in self.pages.values():
                 if compact:
                     p["tx"].pack_forget()
@@ -572,7 +599,7 @@ class Shell:
                 self.sub.pack(anchor="w", padx=21, pady=(0, 22), after=self.logo)
         self._head(width)
         for cb in self.on_resize:
-            cb(width)
+            cb(width / px(1000) * 1000)  # layout thresholds are in 96-dpi pixels
 
 
 def stripe(tree):
@@ -681,3 +708,113 @@ def when(iso):
         return datetime.datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone().strftime("%d/%m %H:%M")
     except (ValueError, AttributeError):
         return ""
+
+
+def frameless(root, title):
+    """Replace the Windows frame with our own: 1px neon border, title bar (drag, double-click to maximize, minimize,
+    close) and a resize grip. Call while the window is withdrawn; returns the frame to build the window in."""
+    import tkinter as tk
+    win = sys.platform == "win32"
+    root.overrideredirect(True)
+    edge = tk.Frame(root, bg=LINE)
+    edge.pack(fill="both", expand=True)
+    bar = tk.Frame(edge, bg=SIDE, height=px(32))
+    bar.pack(fill="x", padx=1, pady=(1, 0))
+    bar.pack_propagate(False)
+    body = tk.Frame(edge, bg=BG)
+    body.pack(fill="both", expand=True, padx=1, pady=(0, 1))
+    grab = [bar]
+    try:
+        root._mini = tk.PhotoImage(file=asset("icon.png")).subsample(16)
+        grab.append(tk.Label(bar, image=root._mini, bg=SIDE))
+        grab[-1].pack(side="left", padx=(10, 8))
+    except tk.TclError:
+        pass
+    grab.append(tk.Label(bar, text=title.upper(), bg=SIDE, fg=MUTED, font=(FONT, 8, "bold")))
+    grab[-1].pack(side="left")
+    st = {"max": None}
+
+    def hwnd():
+        import ctypes
+        return ctypes.windll.user32.GetParent(root.winfo_id())
+
+    def work_area():
+        if win:
+            import win32api
+            return win32api.GetMonitorInfo(win32api.MonitorFromWindow(hwnd(), 2))["Work"]  # 2: nearest monitor
+        return 0, 0, root.winfo_screenwidth(), root.winfo_screenheight()
+
+    def toggle():
+        if st["max"]:
+            root.geometry(st["max"])
+            st["max"] = None
+        else:
+            st["max"] = root.geometry()
+            l, t, r, b = work_area()
+            root.geometry(f"{r - l}x{b - t}+{l}+{t}")
+        mx.config(text=icon_char("restore" if st["max"] else "max"))
+
+    def minimize():
+        if win:
+            import ctypes
+            ctypes.windll.user32.ShowWindow(hwnd(), 6)  # SW_MINIMIZE; Tk refuses to iconify a frameless window
+        else:
+            root.overrideredirect(False)
+            root.iconify()
+
+    def close():
+        cmd = root.protocol("WM_DELETE_WINDOW")
+        root.tk.call(cmd) if cmd else root.destroy()
+
+    def press(e):
+        st["dx"], st["dy"] = e.x_root - root.winfo_x(), e.y_root - root.winfo_y()
+
+    def drag(e):
+        if st["max"]:  # dragging a maximized window restores it under the cursor
+            size = st["max"].split("+")[0]
+            st["dx"] = min(st["dx"], int(size.split("x")[0]) - px(140))
+            st["max"] = None
+            root.geometry(size)
+            mx.config(text=icon_char("max"))
+        root.geometry(f"+{e.x_root - st['dx']}+{max(e.y_root - st['dy'], work_area()[1])}")
+
+    for w in grab:
+        w.bind("<ButtonPress-1>", press)
+        w.bind("<B1-Motion>", drag)
+        w.bind("<Double-Button-1>", lambda e: toggle())
+
+    def button(icon, command, hot):
+        b = tk.Label(bar, text=icon_char(icon), bg=SIDE, fg=MUTED, font=icon_font(8), width=5)
+        b.pack(side="right", fill="y")
+        clickable((b,), command, lambda on: b.config(bg=hot if on else SIDE, fg="white" if on else MUTED))
+        return b
+    button("close", close, "#c42b1c")
+    mx = button("max", toggle, HOVER)
+    button("min", minimize, HOVER)
+
+    grip = tk.Label(edge, text="◢", bg=BG, fg=LINE, font=(FONT, 8), cursor="bottom_right_corner", bd=0)
+    grip.place(relx=1, rely=1, x=-1, y=-1, anchor="se")
+
+    def grip_press(e):
+        st["rs"] = (e.x_root, e.y_root, root.winfo_width(), root.winfo_height())
+
+    def grip_drag(e):
+        x, y, w, h = st["rs"]
+        mw, mh = root.minsize()
+        root.geometry(f"{max(mw, w + e.x_root - x)}x{max(mh, h + e.y_root - y)}")
+    grip.bind("<ButtonPress-1>", grip_press)
+    grip.bind("<B1-Motion>", grip_drag)
+
+    # neon border while the window has focus
+    root.bind("<FocusIn>", lambda e: edge.config(bg="#1479b8"), add="+")
+    root.bind("<FocusOut>", lambda e: edge.config(bg=LINE), add="+")
+
+    if win:
+        def taskbar():  # frameless windows get no taskbar button / Alt+Tab entry until marked as an app window
+            import ctypes
+            u, h = ctypes.windll.user32, hwnd()
+            u.SetWindowLongW(h, -20, (u.GetWindowLongW(h, -20) & ~0x80) | 0x40000)  # -TOOLWINDOW +APPWINDOW
+            root.withdraw()
+            root.after(10, root.deiconify)
+        root.after(50, taskbar)
+    return body

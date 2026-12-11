@@ -18,7 +18,7 @@ from tkinter import filedialog, messagebox, ttk
 from PIL import Image, ImageTk
 
 from common import (BAD, BG, CARD, CYAN, FONT, LINE, MUTED, OK, SIDE, TXT, WARN, ChatView, Link, Shell, StatusPill, app_dir, brand,
-                    card, clickable, data_dir, entry_row, load_json, pinned_cert, save_json, ssl_context, stat, stripe, update_exe,
+                    card, clickable, data_dir, entry_row, frameless, load_json, pinned_cert, px, save_json, ssl_context, stat, stripe, update_exe,
                     when)
 
 PREFS = os.path.join(data_dir(), "admin.json")
@@ -286,11 +286,13 @@ class App:
         self.machines, self.tickets, self.admins = [], [], []
         self.viewers, self.chats, self.q, self._shown = {}, {}, queue.Queue(), None
         self._loading, self._again, self._seen, self._focus, self._lay = False, False, None, None, None
-        root.deiconify()
         root.title(f"UpDown Suporte — {admin['name']}")
-        root.geometry("1180x720")
-        root.minsize(640, 520)
-        sh = self.shell = Shell(root, "técnico")
+        body = frameless(root, f"UpDown Suporte  ·  {admin['name']}")
+        w, h = px(660), px(560)
+        root.geometry(f"{w}x{h}+{(root.winfo_screenwidth() - w) // 2}+{(root.winfo_screenheight() - h) // 3}")
+        root.minsize(px(600), px(480))
+        root.deiconify()
+        sh = self.shell = Shell(body, "técnico")
         self.pill = StatusPill(sh.footer, bg=SIDE, side="top", anchor="w")
         self.pill.set("Conectando…", "warn")
         self.who = tk.Label(sh.footer, text=admin["name"], bg=SIDE, fg=TXT, font=(FONT, 10, "bold"), anchor="w")
@@ -310,7 +312,7 @@ class App:
         stats.pack(fill="x", pady=(0, 14))
         self.stats, self.stat_boxes = {}, []
         for i, (k, label, color) in enumerate((("on", "Online", OK), ("off", "Offline", MUTED), ("live", "Em sessão", CYAN), ("wait", "Chamados aguardando", WARN))):
-            box, self.stats[k] = stat(stats, label, color)
+            box, self.stats[k] = stat(stats, label, color, "Chamados" if k == "wait" else None)
             self.stat_boxes.append(box)
             box.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else 12, 0))
             stats.columnconfigure(i, weight=1, uniform="s")
@@ -370,6 +372,7 @@ class App:
         self.tview = ChatView(inner, "As mensagens do chamado aparecem aqui.", bg=CARD)
         self.tview.pack(fill="both", expand=True)
         self.t_in = entry_row(inner, self.reply, "Responder", bg=CARD)
+        self.t_in.master.pack(side="bottom", before=self.tview.frame)  # small window: the conversation shrinks, never the reply box
         self.layout = None
         sh.on_resize.append(self.relayout)
         sh.select("machines")
@@ -380,13 +383,15 @@ class App:
 
     def relayout(self, width):
         """Hide minor columns and stack the ticket list over the conversation when the window is narrow."""
-        small = self.root.winfo_width() < Shell.COMPACT
-        cols = 4 if width >= 700 else 2  # metric cards: one row, or 2x2 when narrow
+        small = self.shell.compact
+        cols = 4 if width >= 470 else 2  # metric cards: one row, or 2x2 when very narrow
         ncol = 5 if width >= 900 else 4 if width >= 700 else 3
         if (small, cols, ncol) == self._lay:
             return self._stack(width >= 880)
         self._lay = (small, cols, ncol)
         self.pill.compact(small)
+        for b in self.stat_boxes:
+            b.compact(width < 900)
         self.who.config(text=admin_initials(self.admin["name"]) if small else self.admin["name"])
         self.mtree.configure(displaycolumns=("nome", "usuario", "status", "so", "ip")[:ncol])
         for i, b in enumerate(self.stat_boxes):
