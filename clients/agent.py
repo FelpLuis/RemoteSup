@@ -282,8 +282,7 @@ class App:
         self.root.focus_force()
 
     def alert(self, key):
-        self.show()
-        self.root.bell()
+        # never pop the window up by itself: it only opens when the user clicks the tray icon
         if self.shell.current != key:
             self.shell.badge(key, "●")  # unread marker until the page is opened
 
@@ -338,7 +337,6 @@ class App:
         if admin:
             self.banner_text.config(text=f"●  {admin} está acessando este computador")
             self.banner.pack(fill="x", padx=26, pady=(16, 0))
-            self.root.deiconify()
         else:
             self.banner.pack_forget()
 
