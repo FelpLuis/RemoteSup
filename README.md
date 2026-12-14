@@ -108,6 +108,10 @@ Os chamados ficam num banco SQLite (`chamados.db`, ao lado do `data.json`; Node 
 O painel tem a página **Relatórios**: período, total/resolvidos, tempo médio de 1ª resposta e de solução, gráfico por dia, por técnico, status, usuário e máquina, e **Exportar CSV** (abre no Excel).
 Backup: copie `/opt/updown-suporte/chamados.db` (com o serviço parado, ou use `sqlite3 chamados.db ".backup copia.db"`).
 
+## Diretório (estilo AD)
+
+Aba **Diretório** do painel web: organize os computadores em unidades (setores) e gerencie as **contas locais do Windows** de cada um — criar, redefinir senha (com troca no próximo logon), ativar/desativar, desbloquear, dar/tirar administrador e excluir. "Aplicar na unidade" faz a mesma ação em todos os computadores online do setor. Toda alteração fica no histórico (quem, onde, quando; a senha nunca é gravada). O computador precisa estar online; a última conta administradora ativa não pode ser removida nem desativada. Não é um domínio: não há GPO nem login centralizado.
+
 ## Limitações conhecidas
 
 - Somente o monitor principal; ~8 fps em JPEG (bom em rede local, pesado em internet lenta).

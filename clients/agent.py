@@ -16,6 +16,7 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 import mss
+import winusers
 import psutil
 import pyautogui
 from PIL import Image
@@ -133,6 +134,8 @@ def on_message(m):
     try:
         if t == "input":
             return do_input(m)
+        if t == "winusers":  # Windows accounts can take seconds: never hold up the link thread
+            return threading.Thread(target=winusers_job, args=(m,), daemon=True).start()
         if t == "session_start":
             streamer.start()
         elif t == "session_stop":
@@ -152,6 +155,14 @@ def on_message(m):
     except Exception as e:
         print("erro:", e)
     ui.put(m)
+
+
+def winusers_job(m):
+    try:
+        reply = {"ok": True, "data": winusers.run(m.get("op"), m.get("args") or {})}
+    except Exception as e:
+        reply = {"ok": False, "error": str(e)}
+    link.send({"type": "winusers_result", "reqId": m.get("reqId"), **reply})
 
 
 pending_update = {"sha": None, "running": False}
