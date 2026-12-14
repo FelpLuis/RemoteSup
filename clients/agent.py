@@ -21,7 +21,7 @@ import pyautogui
 from PIL import Image
 
 from common import (BAD, BG, asset, CARD, CYAN, FONT, LILAC, LINE, MUTED, SIDE, SOFT, TXT, ChatView, Link, Shell, StatusPill, app_dir,
-                    card, data_dir, entry_row, load_json, px, save_json, stripe, tile, update_exe, when)
+                    card, data_dir, entry_row, load_json, px, save_json, stripe, tile, update_exe, when, win11)
 
 pyautogui.FAILSAFE = False  # admin's mouse in a corner must not abort input
 pyautogui.PAUSE = 0
@@ -200,7 +200,9 @@ class App:
         self.banner_text = tk.Label(self.banner, bg=BAD, fg="white", font=(FONT, 10, "bold"), anchor="w")
         self.banner_text.pack(side="left", padx=14, pady=8, fill="x", expand=True)
         # packed before the text so a narrow window shrinks the text, never the button
-        ttk.Button(self.banner, text="Encerrar acesso", style="C.Ghost.TButton", command=self.stop_session).pack(side="right", padx=6, pady=6, before=self.banner_text)
+        stop = ttk.Button(self.banner, text="Encerrar acesso", style="C.Ghost.TButton", command=self.stop_session)
+        stop.pack(side="right", padx=6, pady=6, before=self.banner_text)
+        self.banner.bind("<Configure>", lambda e: self.banner_text.config(wraplength=max(120, e.width - stop.winfo_width() - 50), justify="left"))
 
         # --- Início ---
         home, _ = sh.page("home", "Início", "home", "Este computador conta com suporte remoto.")
@@ -226,10 +228,7 @@ class App:
         self.vars["pc"].set(socket.gethostname())
         self.vars["mid"].set(state.get("machineId", "—"))
         self.vars["status"].set("Conectando…")
-        tk.Label(home, text="Quando um técnico acessar este computador, uma faixa vermelha aparece no topo desta janela. "
-                            "Você pode encerrar o acesso a qualquer momento.", bg=BG, fg=MUTED, font=(FONT, 9), justify="left",
-                 anchor="w", wraplength=560).pack(fill="x", side="bottom")
-        self.layout, self.home_note = None, home.pack_slaves()[-1]
+        self.layout = None
         sh.on_resize.append(self.relayout)
 
         # --- Chat ---
@@ -241,16 +240,28 @@ class App:
         # --- Chamados ---
         tk_, acts = sh.page("ticket", "Chamados", "ticket", "Acompanhe seus chamados e responda à equipe.")
         ttk.Button(acts, text="+ Novo chamado", style="Accent.TButton", command=self.new_ticket).pack(side="right")
-        lst = card(tk_, fill="x")
+        # phone-style: the list fills the page; opening a ticket shows only its conversation, with a back button
+        self.t_list, self.t_detail = tk.Frame(tk_, bg=BG), tk.Frame(tk_, bg=BG)
+        self.t_list.pack(fill="both", expand=True)
+        lst = card(self.t_list, fill="both", expand=True)
         self.tlist = ttk.Treeview(lst, columns=("n", "t", "s"), show="headings", height=4, selectmode="browse")
         for c, t, w, st in (("n", "#", 60, False), ("t", "Assunto", 300, True), ("s", "Status", 140, False)):
             self.tlist.heading(c, text=t, anchor="w")
             self.tlist.column(c, width=w, minwidth=50, stretch=st, anchor="w")
-        self.tlist.pack(fill="x")
+        self.tlist.pack(fill="both", expand=True)
         self.tlist.bind("<<TreeviewSelect>>", lambda e: self.show_ticket())
-        self.tview = ChatView(tk_, "Selecione um chamado para ver a conversa.")
-        self.tview.pack(fill="both", expand=True, pady=(12, 0))
-        self.t_in = entry_row(tk_, self.reply_ticket, "Responder")
+        self.tlist.bind("<ButtonRelease-1>", lambda e: self.tlist.identify_row(e.y) and self.ticket_detail(True))
+        self.tlist.bind("<Return>", lambda e: self.ticket_detail(True))
+        head = tk.Frame(self.t_detail, bg=BG)
+        head.pack(fill="x", pady=(0, 10))
+        ttk.Button(head, text="‹  Chamados", style="Ghost.TButton", command=lambda: self.ticket_detail(False)).pack(side="left")
+        self.t_head = tk.Label(head, bg=BG, fg=TXT, font=(FONT, 11, "bold"), anchor="w")
+        self.t_head.pack(side="left", fill="x", expand=True, padx=(12, 0))
+        head.bind("<Configure>", lambda e: self.t_head.config(wraplength=max(120, e.width - px(150)), justify="left"))
+        self.t_in = entry_row(self.t_detail, self.reply_ticket, "Responder")
+        self.t_in.master.pack(side="bottom")  # the reply box never gets squeezed out
+        self.tview = ChatView(self.t_detail, "Nenhuma mensagem neste chamado ainda.")
+        self.tview.pack(fill="both", expand=True)
         sh.select("home")
 
         root.after(50, self.pump)
@@ -259,7 +270,6 @@ class App:
         """Action tiles side by side when there is room, stacked when narrow; info cards always 2 columns."""
         cw, wide = width - 52, width >= 700  # 52 = page padding
         self.pill.compact(self.root.winfo_width() < px(Shell.COMPACT))
-        self.home_note.config(wraplength=max(200, cw))
         for t in self.tiles:
             t.wrap.config(wraplength=max(140, (cw - 12) // 2 - 90 if wide else cw - 90))
         for v in self.values:
@@ -276,8 +286,16 @@ class App:
     def hide(self):
         self.root.withdraw() if self.tray and self.tray.is_set() else self.root.iconify()
 
+    def ticket_detail(self, on):
+        if on and not self.current():
+            return
+        (self.t_list if on else self.t_detail).pack_forget()
+        (self.t_detail if on else self.t_list).pack(fill="both", expand=True)
+        self.show_ticket()
+
     def show(self):
         self.root.deiconify()
+        win11(self.root)
         self.root.lift()
         self.root.focus_force()
 
@@ -354,6 +372,7 @@ class App:
         """One dialog with subject + description instead of two prompts."""
         win = tk.Toplevel(self.root)
         win.title("Novo chamado")
+        win11(win)
         win.configure(bg=CARD)
         win.transient(self.root)
         win.resizable(False, False)
@@ -400,6 +419,7 @@ class App:
         new = [t["id"] for t in self.tickets if t["id"] not in old]
         if self._last and new:
             self.sel = new[-1]  # the ticket the user just opened
+            self.root.after_idle(lambda: self.ticket_detail(True))
         self._last = self.tickets
         if self.sel and self.tlist.exists(self.sel):
             self.tlist.selection_set(self.sel)
@@ -413,6 +433,7 @@ class App:
 
     def show_ticket(self):
         t = self.current()
+        self.t_head.config(text=f"#{t['number']}  {t['title']}  ·  {self.STATUS.get(t['status'], t['status'])}" if t else "")
         shown = (t["id"], len(t["messages"])) if t else None
         if shown == getattr(self, "_shown", None):
             return  # nothing new; keep the scroll position

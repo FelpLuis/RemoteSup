@@ -156,6 +156,7 @@ class Link:
 NAVY, DEEP, BLUE, CYAN, LILAC = "#1b0688", "#01017a", "#2100cf", "#00bff2", "#c16ffd"
 BG, SIDE, CARD, SOFT, LINE = "#08071f", "#0c0a2b", "#121038", "#0b0926", "#27225f"
 TXT, MUTED, HOVER, SEL = "#eceaff", "#8f8ac0", "#1a1650", "#1e1a5c"
+NEON = "#1479b8"  # focused window border
 OK, BAD, WARN = "#22c55e", "#ef4444", "#f59e0b"
 FONT = "Segoe UI"
 # nav icons: Segoe MDL2 Assets glyphs on Windows, plain symbols elsewhere
@@ -468,10 +469,6 @@ class Shell:
         tk.Frame(root, bg=LINE, width=1).pack(side="left", fill="y")
         self.logo = logo(self.side, SIDE)
         self.logo.pack(anchor="w", padx=18, pady=(20, 2))
-        try:
-            self.mini = tk.PhotoImage(file=asset("icon.png")).subsample(8)  # 256 -> 32 px for the collapsed bar
-        except tk.TclError:
-            self.mini = None
         self.sub = tk.Label(self.side, text=subtitle.upper(), bg=SIDE, fg=LILAC, font=(FONT, 8, "bold"))
         self.sub.pack(anchor="w", padx=21, pady=(0, 22))
         self.nav = tk.Frame(self.side, bg=SIDE)
@@ -589,14 +586,14 @@ class Shell:
                     p["tx"].pack_forget()
                 else:
                     p["tx"].pack(side="left", fill="x", expand=True, after=p["ic"])
-            if compact and self.mini:
-                self.logo.config(image=self.mini)
-                self.logo.pack_configure(padx=20)
+            if compact:  # collapsed rail: navigation only, like Windows 11 apps
+                self.logo.pack_forget()
                 self.sub.pack_forget()
+                self.nav.pack_configure(pady=(14, 0))
             else:
-                self.logo.config(image=self.logo.image) if hasattr(self.logo, "image") else None
-                self.logo.pack_configure(padx=18)
+                self.logo.pack(anchor="w", padx=18, pady=(20, 2), before=self.nav)
                 self.sub.pack(anchor="w", padx=21, pady=(0, 22), after=self.logo)
+                self.nav.pack_configure(pady=0)
         self._head(width)
         for cb in self.on_resize:
             cb(width / px(1000) * 1000)  # layout thresholds are in 96-dpi pixels
@@ -710,6 +707,29 @@ def when(iso):
         return ""
 
 
+def win11(w, border=None):
+    """Windows 11 look through DWM: rounded corners, dark title bar in our colors, optional border color.
+    Returns True when rounded corners took effect (Windows 11); silently does nothing elsewhere."""
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    w.update_idletasks()
+    h = ctypes.windll.user32.GetParent(w.winfo_id())
+
+    def attr(n, color=None, value=None):
+        v = int(color[5:7] + color[3:5] + color[1:3], 16) if color else value  # COLORREF is 0x00BBGGRR
+        return ctypes.windll.dwmapi.DwmSetWindowAttribute(h, n, ctypes.byref(ctypes.c_int(v)), 4) == 0
+    try:
+        attr(20, value=1)  # dark mode frame
+        attr(35, SIDE)  # title bar color
+        attr(36, TXT)  # title text color
+        if border:
+            attr(34, border)
+        return attr(33, value=2)  # DWMWCP_ROUND
+    except Exception:  # no dwmapi / older Windows
+        return False
+
+
 def frameless(root, title):
     """Replace the Windows frame with our own: 1px neon border, title bar (drag, double-click to maximize, minimize,
     close) and a resize grip. Call while the window is withdrawn; returns the frame to build the window in."""
@@ -805,9 +825,10 @@ def frameless(root, title):
     grip.bind("<ButtonPress-1>", grip_press)
     grip.bind("<B1-Motion>", grip_drag)
 
-    # neon border while the window has focus
-    root.bind("<FocusIn>", lambda e: edge.config(bg="#1479b8"), add="+")
-    root.bind("<FocusOut>", lambda e: edge.config(bg=LINE), add="+")
+    # neon border while the window has focus: drawn by Windows 11 itself (rounded), else by our 1px frame
+    focus = lambda on: win11(root, NEON if on else LINE) if st.get("dwm") else edge.config(bg=NEON if on else LINE)
+    root.bind("<FocusIn>", lambda e: focus(True), add="+")
+    root.bind("<FocusOut>", lambda e: focus(False), add="+")
 
     if win:
         def taskbar():  # frameless windows get no taskbar button / Alt+Tab entry until marked as an app window
@@ -816,5 +837,10 @@ def frameless(root, title):
             u.SetWindowLongW(h, -20, (u.GetWindowLongW(h, -20) & ~0x80) | 0x40000)  # -TOOLWINDOW +APPWINDOW
             root.withdraw()
             root.after(10, root.deiconify)
+            if win11(root, NEON):  # rounded corners: the square Tk border would be clipped, so Windows draws it
+                st["dwm"] = True
+                bar.pack_configure(padx=0, pady=0)
+                body.pack_configure(padx=0, pady=0)
+                grip.place_configure(x=-5, y=-5)
         root.after(50, taskbar)
     return body

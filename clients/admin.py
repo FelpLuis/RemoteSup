@@ -18,7 +18,7 @@ from tkinter import filedialog, messagebox, ttk
 from PIL import Image, ImageTk
 
 from common import (BAD, BG, CARD, CYAN, FONT, LINE, MUTED, OK, SIDE, TXT, WARN, ChatView, Link, Shell, StatusPill, app_dir, brand,
-                    card, clickable, data_dir, entry_row, frameless, load_json, pinned_cert, px, save_json, ssl_context, stat, stripe, update_exe,
+                    card, clickable, data_dir, entry_row, frameless, load_json, win11, pinned_cert, px, save_json, ssl_context, stat, stripe, update_exe,
                     when)
 
 PREFS = os.path.join(data_dir(), "admin.json")
@@ -74,6 +74,7 @@ def login_dialog(root):
             pass
     win = tk.Toplevel(root)
     win.title("UpDown Suporte — Entrar")
+    win11(win)
     win.resizable(False, False)
     win.configure(bg=BG)
     brand(win, "técnico")
@@ -152,6 +153,7 @@ class Viewer:
         self.win = tk.Toplevel(app.root)
         self.win.title(f"{app.mname(mid)} — Acesso remoto")
         self.win.geometry("1280x800")
+        win11(self.win)
         self.win.configure(bg="#05041a")
         bar = tk.Frame(self.win, bg=SIDE)
         bar.pack(fill="x")
@@ -248,7 +250,8 @@ class ChatWin:
         self.app, self.mid = app, mid
         self.win = tk.Toplevel(app.root)
         self.win.title(f"Chat — {app.mname(mid)}")
-        self.win.geometry("460x520")
+        self.win.geometry(f"{px(420)}x{px(560)}")
+        win11(self.win)
         self.win.configure(bg=BG)
         body = ttk.Frame(self.win, padding=16)
         body.pack(fill="both", expand=True)
@@ -357,12 +360,16 @@ class App:
             self.ttree.column(c, width=w, minwidth=50, anchor="w", stretch=st)
         self.ttree.pack(fill="both", expand=True)
         self.ttree.bind("<<TreeviewSelect>>", lambda e: self.show_ticket())
+        self.ttree.bind("<ButtonRelease-1>", lambda e: self.ttree.identify_row(e.y) and self.open_detail(True))
+        self.ttree.bind("<Return>", lambda e: self.open_detail(True))
         inner = tk.Frame(right, bg=CARD)
         inner.pack(fill="both", expand=True, padx=16, pady=14)
+        self.t_back = ttk.Button(inner, text="‹  Chamados", style="C.Ghost.TButton", command=lambda: self.open_detail(False))
         self.t_title = ttk.Label(inner, text="Selecione um chamado", style="H.TLabel")
         self.t_title.pack(anchor="w")
         self.t_meta = ttk.Label(inner, text="", style="CardMuted.TLabel")
         self.t_meta.pack(anchor="w", pady=(2, 10))
+        inner.bind("<Configure>", lambda e: (self.t_title.config(wraplength=e.width), self.t_meta.config(wraplength=e.width)))
         acts = tk.Frame(inner, bg=CARD)
         acts.pack(fill="x", pady=(0, 12))
         ttk.Button(acts, text="Assumir", style="C.Accent.TButton", command=lambda: self.ticket_update(assignedTo=admin["id"], status="em_atendimento")).pack(side="left")
@@ -373,7 +380,7 @@ class App:
         self.tview.pack(fill="both", expand=True)
         self.t_in = entry_row(inner, self.reply, "Responder", bg=CARD)
         self.t_in.master.pack(side="bottom", before=self.tview.frame)  # small window: the conversation shrinks, never the reply box
-        self.layout = None
+        self.layout, self.wide, self.detail = None, True, False
         sh.on_resize.append(self.relayout)
         sh.select("machines")
 
@@ -399,19 +406,28 @@ class App:
         b.master.columnconfigure((2, 3), weight=1 if cols == 4 else 0, uniform="s" if cols == 4 else "")
         self._stack(width >= 880)
 
+    def open_detail(self, on):
+        """Narrow window works like a phone: the ticket list, or one ticket full screen with a back button."""
+        self.detail = on and bool(self.sel_ticket())
+        self._stack(self.wide)
+
     def _stack(self, wide):
-        if wide == self.layout:
+        self.wide = wide
+        key = (wide, self.detail and not wide)
+        if key == self.layout:
             return
-        self.layout = wide
-        self.ttree.configure(height=6 if wide else 3)
+        self.layout = key
         self.t_left.pack_forget()
         self.t_right.outer.pack_forget()
+        self.t_back.pack_forget()
         if wide:
             self.t_left.pack(side="left", fill="both", padx=(0, 16))
             self.t_right.outer.pack(side="left", fill="both", expand=True)
-        else:
-            self.t_left.pack(fill="x", pady=(0, 12))
+        elif self.detail:
+            self.t_back.pack(anchor="w", pady=(0, 10), before=self.t_title)
             self.t_right.outer.pack(fill="both", expand=True)
+        else:
+            self.t_left.pack(fill="both", expand=True)
 
     def logout(self):
         try:
@@ -460,6 +476,7 @@ class App:
             self.shell.select("tickets")
             self.ttree.selection_set(tid)
             self.ttree.see(tid)
+            self.root.after_idle(lambda: self.open_detail(True))
 
     def mname(self, mid):
         m = next((x for x in self.machines if x["id"] == mid), None)
