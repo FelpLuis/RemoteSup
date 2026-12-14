@@ -255,6 +255,7 @@ app.put('/api/machines/:id', (req, res) => {
     m.userId = req.body.userId || null;
   }
   if ('alias' in req.body) m.alias = req.body.alias;
+  if ('ou' in req.body) m.ou = String(req.body.ou || '').trim().slice(0, 60); // organizational unit, e.g. "Financeiro"
   save();
   pushAgentState(m.id);
   notifyAdmins();
@@ -266,6 +267,34 @@ app.delete('/api/machines/:id', (req, res) => {
   save();
   res.json({ ok: true });
 });
+// Windows local accounts ("Diretório"): the panel asks, the machine's agent (running as SYSTEM) does it and answers
+const WIN_OPS = ['list', 'create', 'password', 'enable', 'disable', 'unlock', 'admin', 'delete'];
+const pendingWin = new Map(); // reqId -> { res, machineId, adminId, op, args }
+app.post('/api/machines/:id/winusers', (req, res) => {
+  const m = find('machines', req, res); if (!m) return;
+  const agent = agents.get(m.id);
+  if (!agent) return res.status(409).json({ error: 'Máquina offline' });
+  const { op, ...args } = req.body;
+  if (!WIN_OPS.includes(op)) return res.status(400).json({ error: 'Operação inválida' });
+  const reqId = id();
+  const timer = setTimeout(() => pendingWin.delete(reqId) && res.status(504).json({ error: 'A máquina não respondeu a tempo' }), 30000);
+  pendingWin.set(reqId, { res, timer, machineId: m.id, adminId: req.adminId, op, args });
+  send(agent, { type: 'winusers', reqId, op, args });
+});
+app.get('/api/audit', (req, res) => res.json((db.audit || []).slice(-300).reverse()));
+function winResult(m, msg) {
+  const p = pendingWin.get(msg.reqId);
+  if (!p || p.machineId !== m.id) return; // only the machine that was asked may answer
+  clearTimeout(p.timer);
+  pendingWin.delete(msg.reqId);
+  if (p.op !== 'list') { // who did what where; never the password
+    (db.audit ||= []).push({ at: now(), admin: adminName(p.adminId), machineId: m.id, machine: m.alias || m.info?.hostname || m.id, op: p.op,
+      account: p.args.name, detail: p.op === 'admin' ? (p.args.on ? 'on' : 'off') : null, ok: !!msg.ok, error: msg.ok ? null : String(msg.error || '') });
+    db.audit = db.audit.slice(-2000);
+    save();
+  }
+  msg.ok ? p.res.json(msg.data) : p.res.status(400).json({ error: String(msg.error || 'Falha na máquina') });
+}
 app.get('/api/machines/:id/chat', (req, res) => res.json(db.chats[req.params.id] || []));
 app.post('/api/machines/:id/chat', (req, res) => {
   const m = find('machines', req, res); if (!m) return;
@@ -447,6 +476,9 @@ function fromAgent(ws, msg) {
     }
     case 'frame':
       send(remote.get(m.id), { ...msg, machineId: m.id });
+      break;
+    case 'winusers_result':
+      winResult(m, msg);
       break;
     case 'session_stop': // the user ended the remote access from the agent window
       send(remote.get(m.id), { type: 'session_end', machineId: m.id, reason: 'O usuário encerrou o acesso', final: true });

@@ -130,6 +130,13 @@
   .compose { display:flex; gap:8px; padding:12px; border-top:1px solid var(--line-2); align-items:flex-end; }
   .compose textarea { flex:1; resize:none; }
 
+  /* directory (AD-style) */
+  .tit.sub { padding:9px 16px 9px 40px; display:flex; gap:10px; align-items:center; }
+  .tit.sub .av.pc { width:26px; height:26px; } .tit.sub .av.pc svg { width:14px; height:14px; }
+  .tit.node { display:flex; gap:10px; align-items:center; font-weight:600; }
+  .tit.node .n { margin-left:auto; color:var(--mut); font-weight:500; font-size:12px; }
+  .tags { display:flex; gap:4px; flex-wrap:wrap; margin-top:3px; } .tags .pill { font-size:11px; padding:1px 7px; }
+
   /* drawer, modal, toasts */
   .scrim { position:fixed; inset:0; background:rgba(14,9,50,.35); z-index:20; animation:fade .15s; }
   .drawer { position:fixed; top:0; right:0; bottom:0; width:min(520px, 100vw); background:var(--card); z-index:21; display:flex; flex-direction:column; box-shadow:-10px 0 40px rgba(14,9,50,.18); animation:slide .18s ease-out; }
@@ -170,7 +177,7 @@
   @media (max-width:760px) {
     .shell { grid-template-columns:1fr; } aside { position:static; height:auto; flex-direction:row; flex-wrap:wrap; align-items:center; padding:10px; }
     aside .logo { padding:4px 8px; } aside nav { flex-direction:row; overflow-x:auto; order:3; flex-basis:100%; min-width:0; } body { overflow-x:hidden; } aside nav button span.t { display:none; } aside .me { margin:0 0 0 auto; border:0; padding:0; } aside .me .nm { display:none; }
-    .top, .content { padding-left:14px; padding-right:14px; } .search input { width:100%; } .hide-sm { display:none; }
+    .top, .content { padding-left:14px; padding-right:14px; } .top { flex-wrap:wrap; gap:10px; } .search input { width:100%; } .hide-sm { display:none; }
     .login { grid-template-columns:1fr; } .login .art { display:none; }
   }
 </style>
@@ -219,6 +226,9 @@ const P = {
   arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>',
   alert: '<path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17h.01"/>',
   chart: '<path d="M4 20V4M4 20h16M8 16v-5M12 16V8M16 16v-3"/>',
+  tree: '<rect x="3" y="3" width="7" height="5" rx="1"/><rect x="14" y="9" width="7" height="5" rx="1"/><rect x="14" y="16" width="7" height="5" rx="1"/><path d="M6.5 8v10.5H14M6.5 11.5H14"/>',
+  folder: '<path d="M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
 };
 const I = (n, cls = 'i') => `<svg class="${cls}" viewBox="0 0 24 24">${P[n]}</svg>`;
 const LOGO = '<div class="logo"><img src="/logo.png" alt="UpDown Internet"><small>suporte</small></div>';
@@ -299,7 +309,7 @@ const machineName = id => { const m = data.machines.find(x => x.id === id); retu
 const adminName = id => data.admins.find(a => a.id === id)?.name || '—';
 const has = (q, ...vals) => !q || vals.some(v => String(v ?? '').toLowerCase().includes(q.toLowerCase()));
 const openTickets = () => data.tickets.filter(t => t.status !== 'fechado');
-const go = (t, extra) => { tab = t; Object.assign(ui, extra); render(); if (t === 'reports') loadReport(); };
+const go = (t, extra) => { tab = t; Object.assign(ui, extra); render(); if (t === 'reports') loadReport(); if (t === 'dir') loadAudit(); };
 // ---------- reports (served from the tickets database) ----------
 const day = d => d.toISOString().slice(0, 10);
 let report = null, rFrom = day(new Date(Date.now() - 29 * 864e5)), rTo = day(new Date());
@@ -322,7 +332,7 @@ function bar(p) { return p == null ? '' : `<div class="bar ${p > 90 ? 'xhi' : p 
 
 // ---------- render ----------
 const PAGES = {
-  home: ['Visão geral', 'home'], machines: ['Máquinas', 'pc'], tickets: ['Chamados', 'ticket'],
+  home: ['Visão geral', 'home'], machines: ['Máquinas', 'pc'], dir: ['Diretório', 'tree'], tickets: ['Chamados', 'ticket'],
   reports: ['Relatórios', 'chart'], users: ['Usuários', 'users'], admins: ['Técnicos', 'shield'], deploy: ['Implantação', 'rocket'],
 };
 function render() {
@@ -356,6 +366,9 @@ const tools = {
   machines: () => `<div class="search">${I('search')}<input id="mq" placeholder="Buscar máquina, usuário, IP…" value="${esc(ui.mq)}" oninput="ui.mq=this.value;render()"></div>`,
   tickets: () => `<div class="search">${I('search')}<input id="tq" placeholder="Buscar chamado…" value="${esc(ui.tq)}" oninput="ui.tq=this.value;render()"></div>`,
   users: () => `<div class="search">${I('search')}<input id="uq" placeholder="Buscar usuário…" value="${esc(ui.uq)}" oninput="ui.uq=this.value;render()"></div><button class="btn p" onclick="userForm()">${I('plus')} Novo usuário</button>`,
+  dir: () => dirM ? `<button class="btn" onclick="moveOu('${dirM}')">${I('folder')} Mover de unidade</button>
+    <button class="btn p" onclick="newAccount()" ${data.machines.find(m => m.id === dirM)?.online ? '' : 'disabled'}>${I('plus')} Nova conta</button>`
+    : `<button class="btn" onclick="bulkOu()" ${ui.ou == null ? 'disabled title="Escolha uma unidade"' : ''}>${I('users')} Aplicar na unidade</button>`,
   admins: () => `<button class="btn p" onclick="adminForm()">${I('plus')} Novo técnico</button>`,
   reports: () => `<label class="mut">De <input type="date" id="rf" value="${rFrom}" onchange="rFrom=this.value;loadReport()"></label>
     <label class="mut">até <input type="date" id="rt" value="${rTo}" onchange="rTo=this.value;loadReport()"></label>
@@ -451,6 +464,56 @@ const views = {
     <p class="mut" style="margin-top:10px">Vincule o usuário à máquina na aba Máquinas (coluna "Usuário vinculado") ou no detalhe da máquina.</p>`;
   },
 
+  dir() {
+    dirOus = [...new Set(data.machines.map(m => m.ou || ''))].sort((a, b) => !a - !b || a.localeCompare(b)); // "sem unidade" last
+    const inOu = ou => m => (m.ou || '') === ou, byName = (a, b) => b.online - a.online || mName(a).localeCompare(mName(b));
+    const ouLabel = ou => ou || 'Sem unidade';
+    const pc = m => `<div class="tit sub ${m.id === dirM ? 'sel' : ''}" onclick="selDirM('${m.id}')"><div class="av pc ${m.online ? 'on' : ''}">${I('pc')}</div>
+      <div style="min-width:0;flex:1"><b style="font-weight:600">${esc(mName(m))}</b><div class="mut">${esc(m.user?.name || m.info?.winUser || '')}</div></div></div>`;
+    const tree = `<div class="tit node ${ui.ou == null && !dirM ? 'sel' : ''}" onclick="selOu(-1)">${I('tree')} UpDown<span class="n">${data.machines.length}</span></div>`
+      + dirOus.map((ou, i) => {
+        const ms = data.machines.filter(inOu(ou)).sort(byName), open = ui.ou === ou;
+        return `<div class="tit node ${open && !dirM ? 'sel' : ''}" onclick="selOu(${i})" style="padding-left:28px">${I('folder')} ${esc(ouLabel(ou))}<span class="n">${ms.filter(m => m.online).length}/${ms.length}</span></div>
+          ${open ? ms.map(pc).join('') : ''}`;
+      }).join('');
+    const m = data.machines.find(x => x.id === dirM);
+    const audits = audit.filter(a => m ? a.machineId === m.id : ui.ou == null || data.machines.some(x => x.id === a.machineId && inOu(ui.ou)(x))).slice(0, 30);
+    const OPS = { create: 'Criou a conta', password: 'Trocou a senha de', enable: 'Ativou', disable: 'Desativou', unlock: 'Desbloqueou', delete: 'Excluiu', admin: 'Administrador:' };
+    const log = `<div class="card"><div class="hd"><h3>Histórico</h3><span class="mut">quem fez o quê nas contas do Windows</span></div>
+      ${audits.map(a => `<div class="li" style="cursor:default"><div class="av sm">${esc(initials(a.admin))}</div><div class="t"><b>${esc(a.admin)} · ${OPS[a.op] || esc(a.op)} ${esc(a.account || '')}${a.op === 'admin' ? (a.detail === 'on' ? ' (concedido)' : ' (removido)') : ''}</b>
+        <span class="mut">${esc(a.machine)} · ${fmt(a.at)}${a.ok ? '' : ' · <span style="color:var(--bad)">falhou: ' + esc(a.error) + '</span>'}</span></div></div>`).join('') || '<div class="empty">Nada registrado ainda</div>'}</div>`;
+    let right;
+    if (m) {
+      const acc = u => `<tr><td><div class="who"><div class="av sm" style="${u.disabled ? 'background:#c9c3e6' : ''}">${I('user')}</div><div style="min-width:0"><b>${esc(u.name)}</b>
+          <div class="mut">${esc(u.fullName || u.comment || '')}</div><div class="tags">${u.admin ? '<span class="pill info">Administrador</span>' : ''}${u.disabled ? '<span class="pill">Desativada</span>' : '<span class="pill ok">Ativa</span>'}${u.locked ? '<span class="pill bad">Bloqueada</span>' : ''}${u.mustChange ? '<span class="pill em_atendimento">Troca de senha pendente</span>' : ''}${u.builtin ? '<span class="pill">Do sistema</span>' : ''}</div></div></div></td>
+        <td class="hide-sm">${u.lastLogon ? fmt(u.lastLogon * 1000) : '<span class="mut">nunca</span>'}</td>
+        <td><div class="acts" style="flex-wrap:wrap">
+          <button class="btn sm" onclick="setPwd('${esc(u.name)}')">${I('key')} Senha</button>
+          ${u.locked ? `<button class="btn sm" onclick="winOp('unlock',{name:'${esc(u.name)}'},'Conta desbloqueada')">Desbloquear</button>` : ''}
+          <button class="btn sm" onclick="toggleAcc('${esc(u.name)}',${u.disabled})">${u.disabled ? 'Ativar' : 'Desativar'}</button>
+          <button class="btn sm" onclick="adminAcc('${esc(u.name)}',${!u.admin})">${u.admin ? 'Tirar admin' : 'Tornar admin'}</button>
+          ${u.builtin ? '' : `<button class="btn ic d" title="Excluir conta" onclick="delAcc('${esc(u.name)}')">${I('trash')}</button>`}</div></td></tr>`;
+      right = `<div class="card"><div class="hd"><div class="av pc ${m.online ? 'on' : ''}">${I('pc')}</div><div style="flex:1;min-width:0"><h3>${esc(mName(m))}</h3>
+          <div class="mut">${I('folder', 'i" style="width:13px;height:13px;vertical-align:-2px')} ${esc(ouLabel(m.ou))} · ${esc(m.info?.os || '')} · ${m.online ? 'online' : 'offline'}</div></div>
+          <button class="btn sm" onclick="openDrawer('${m.id}')">Detalhes</button></div>
+        ${win?.loading ? '<div class="empty">Lendo as contas do Windows…</div>' : win?.error ? `<div class="empty">${I('alert')}<div>${esc(win.error)}</div><div style="margin-top:10px"><button class="btn sm" onclick="selDirM('${m.id}')">Tentar de novo</button></div></div>`
+          : `<div style="overflow:auto"><table><thead><tr><th>Conta local</th><th class="hide-sm">Último logon</th><th></th></tr></thead><tbody>${(win?.users || []).map(acc).join('')}</tbody></table></div>`}</div>`;
+    } else {
+      const ms = data.machines.filter(x => ui.ou == null || inOu(ui.ou)(x));
+      const people = data.users.filter(u => ui.ou == null ? true : (u.department || '').toLowerCase() === (ui.ou || '').toLowerCase() && ui.ou);
+      right = `<div class="card"><div class="hd">${I(ui.ou == null ? 'tree' : 'folder')}<h3>${ui.ou == null ? 'Toda a empresa' : esc(ouLabel(ui.ou))}</h3><span class="sp"></span>
+          ${ui.ou ? `<button class="btn sm" onclick="renameOu()">${I('edit')} Renomear unidade</button>` : ''}</div>
+        <div class="bd"><div class="kpis" style="grid-template-columns:repeat(3,1fr);margin:0">
+          <div><div class="n" style="font-size:24px;font-weight:800">${ms.filter(x => x.online).length}<span class="mut" style="font-size:14px"> / ${ms.length}</span></div><div class="mut">computadores online</div></div>
+          <div><div class="n" style="font-size:24px;font-weight:800">${people.length}</div><div class="mut">pessoas${ui.ou ? ' do setor' : ''}</div></div>
+          <div><div class="n" style="font-size:24px;font-weight:800">${ui.ou == null ? dirOus.filter(Boolean).length : ms.filter(x => x.inSession).length}</div><div class="mut">${ui.ou == null ? 'unidades' : 'em sessão remota'}</div></div></div>
+          <p class="mut" style="margin:14px 0 0">${ui.ou == null ? 'Organize os computadores em unidades (setores) com "Mover de unidade" e gerencie as contas locais do Windows de cada um, como num AD. Escolha um computador na árvore.'
+            : 'Escolha um computador para ver as contas dele, ou use "Aplicar na unidade" para criar, desativar ou trocar a senha de uma conta em todos os computadores online deste setor.'}</p></div>
+        ${people.length && ui.ou ? `<div class="sec">Pessoas do setor</div>${people.map(u => `<div class="li" style="cursor:default"><div class="av sm">${esc(initials(u.name))}</div><div class="t"><b>${esc(u.name)}</b><span class="mut">${esc(u.email || '')}</span></div></div>`).join('')}` : ''}</div>`;
+    }
+    return `<div class="split"><div class="card tlist">${tree}</div><div class="stack">${right}${log}</div></div>`;
+  },
+
   admins: () => `<div class="card" style="overflow:auto"><table><thead><tr><th>Técnico</th><th>Login</th><th>App do técnico</th><th>Chamados ativos</th><th></th></tr></thead><tbody>
     ${data.admins.map(a => `<tr><td><div class="who"><div class="av sm">${esc(initials(a.name))}</div><b>${esc(a.name)}${a.id === me.id ? ' <span class="mut">(você)</span>' : ''}</b></div></td><td>${esc(a.username)}</td>
       <td><span class="pill ${a.online ? 'ok' : ''}">${a.online ? 'Aberto' : 'Fechado'}</span></td>
@@ -501,6 +564,85 @@ const views = {
 
 function bubble(m) {
   return `<div class="msg ${m.side}"><div class="bub">${esc(m.text)}</div><span class="mut">${esc(m.from)} · ${fmt(m.at)}</span></div>`;
+}
+
+// ---------- directory: OUs + Windows local accounts ----------
+let dirOus = [], dirM = null, win = null, audit = [];  // win: { mid, users | loading | error }
+async function loadAudit() { audit = await api('/audit'); render(); }
+function selOu(i) { ui.ou = i < 0 ? null : dirOus[i]; dirM = null; win = null; render(); }
+async function selDirM(mid) {
+  const m = data.machines.find(x => x.id === mid);
+  dirM = mid; ui.ou = m?.ou || '';
+  if (!m?.online) { win = { mid, error: 'Computador offline: as contas do Windows só podem ser lidas e alteradas com ele ligado.' }; return render(); }
+  win = { mid, loading: true }; render();
+  try { win = { mid, users: await api(`/machines/${mid}/winusers`, 'POST', { op: 'list' }) }; } catch (e) { win = { mid, error: e.message }; }
+  if (dirM === mid) render();
+}
+async function winOp(op, args, done) {
+  const mid = dirM;
+  try {
+    const users = await api(`/machines/${mid}/winusers`, 'POST', { op, ...args });
+    if (dirM === mid) win = { mid, users };
+    toast(done);
+  } catch {}
+  loadAudit();
+}
+const YESNO = [['1', 'Sim'], ['', 'Não']];
+async function newAccount() {
+  const v = await modal({ title: 'Nova conta do Windows', text: `Conta local em ${esc(machineName(dirM))}.`, ok: 'Criar', fields: [
+    { name: 'name', label: 'Nome de logon', required: true }, { name: 'fullName', label: 'Nome completo' },
+    { name: 'password', label: 'Senha inicial', type: 'password', required: true },
+    { name: 'admin', label: 'Tipo', options: [['', 'Usuário padrão'], ['1', 'Administrador']], value: '' },
+    { name: 'mustChange', label: 'Trocar a senha no primeiro logon?', options: YESNO, value: '1' }] });
+  if (v) winOp('create', { ...v, admin: !!v.admin, mustChange: !!v.mustChange }, 'Conta criada');
+}
+async function setPwd(name) {
+  const v = await modal({ title: 'Redefinir senha', text: `${esc(name)} em ${esc(machineName(dirM))}. Também desbloqueia a conta.`, fields: [
+    { name: 'password', label: 'Nova senha', type: 'password', required: true }, { name: 'mustChange', label: 'Trocar no próximo logon?', options: YESNO, value: '1' }] });
+  if (v) winOp('password', { name, password: v.password, mustChange: !!v.mustChange }, 'Senha redefinida');
+}
+async function toggleAcc(name, disabled) {
+  if (disabled || await ask('Desativar conta?', `${esc(name)} não conseguirá mais entrar em ${esc(machineName(dirM))}. Dá para ativar de novo depois.`, 'Desativar'))
+    winOp(disabled ? 'enable' : 'disable', { name }, disabled ? 'Conta ativada' : 'Conta desativada');
+}
+async function adminAcc(name, on) {
+  if (await ask(on ? 'Tornar administrador?' : 'Tirar de administrador?', on ? `${esc(name)} poderá instalar programas e mudar qualquer configuração deste computador.` : `${esc(name)} vira usuário padrão.`, 'Confirmar', !on))
+    winOp('admin', { name, on }, on ? 'Agora é administrador' : 'Agora é usuário padrão');
+}
+async function delAcc(name) {
+  if (await ask('Excluir conta?', `A conta ${esc(name)} sai de ${esc(machineName(dirM))}. A pasta do perfil (C:\\Users\\${esc(name)}) continua no disco.`, 'Excluir'))
+    winOp('delete', { name }, 'Conta excluída');
+}
+async function moveOu(mid) {
+  const m = data.machines.find(x => x.id === mid), known = dirOus.filter(Boolean);
+  const v = await modal({ title: 'Mover de unidade', text: known.length ? `Unidades existentes: ${known.map(esc).join(', ')}.` : 'Ex.: Financeiro, RH, Comercial.',
+    fields: [{ name: 'ou', label: 'Unidade (setor)', value: m.ou || '' }] });
+  if (v) { await api(`/machines/${mid}`, 'PUT', v); ui.ou = v.ou.trim(); await load(); toast('Computador movido'); }
+}
+async function renameOu() {
+  const old = ui.ou, v = await modal({ title: 'Renomear unidade', fields: [{ name: 'ou', label: 'Novo nome', value: old, required: true }] });
+  if (!v) return;
+  await Promise.all(data.machines.filter(m => (m.ou || '') === old).map(m => api(`/machines/${m.id}`, 'PUT', v)));
+  ui.ou = v.ou.trim(); await load(); toast('Unidade renomeada');
+}
+// shortcut: offline computers are skipped (listed in the result), not queued; run it again when they are on.
+async function bulkOu() {
+  const ms = data.machines.filter(m => (m.ou || '') === ui.ou), on = ms.filter(m => m.online);
+  const v = await modal({ title: `Aplicar em "${ui.ou || 'Sem unidade'}"`, text: `${on.length} de ${ms.length} computadores online recebem a ação agora.`, ok: 'Aplicar', fields: [
+    { name: 'op', label: 'Ação', options: [['create', 'Criar conta'], ['password', 'Redefinir senha'], ['disable', 'Desativar conta'], ['enable', 'Ativar conta'], ['delete', 'Excluir conta']], value: 'create' },
+    { name: 'name', label: 'Nome de logon', required: true }, { name: 'password', label: 'Senha (criar / redefinir)', type: 'password' },
+    { name: 'admin', label: 'Tipo (ao criar)', options: [['', 'Usuário padrão'], ['1', 'Administrador']], value: '' },
+    { name: 'mustChange', label: 'Trocar a senha no próximo logon?', options: YESNO, value: '1' }] });
+  if (!v) return;
+  if (['create', 'password'].includes(v.op) && !v.password) return toast('Informe a senha', 'bad');
+  const body = JSON.stringify({ ...v, admin: !!v.admin, mustChange: !!v.mustChange });
+  toast(`Aplicando em ${on.length} computadores…`);
+  const errs = (await Promise.all(on.map(m => fetch(`/api/machines/${m.id}/winusers`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body })
+    .then(r => r.ok ? null : r.json().then(j => `${mName(m)}: ${j.error}`)).catch(() => `${mName(m)}: sem resposta`)))).filter(Boolean);
+  const off = ms.filter(m => !m.online).map(mName);
+  await modal({ title: 'Resultado', ok: 'OK', text: `${on.length - errs.length} de ${on.length} computadores online concluíram.`
+    + (errs.length ? `<br><br><b>Falhas:</b><br>${errs.map(esc).join('<br>')}` : '') + (off.length ? `<br><br><b>Offline (não aplicado):</b> ${off.map(esc).join(', ')}` : '') });
+  loadAudit();
 }
 
 // ---------- machine drawer ----------
