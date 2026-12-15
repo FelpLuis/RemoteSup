@@ -182,7 +182,8 @@ def auto_update():
 
 
 def hello():
-    return {"type": "hello", "role": "agent", "token": state.get("token"), "enrollKey": CFG.get("enrollKey"), "info": machine_info()}
+    return {"type": "hello", "role": "agent", "token": state.get("token"), "enrollKey": CFG.get("enrollKey"), "info": machine_info(),
+            "features": ["winusers"]}  # the server refuses Diretório commands to agents without it
 
 
 # ---------------- UI ----------------

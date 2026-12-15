@@ -97,13 +97,17 @@ def run(op, a):
         if op == "create":
             win32net.NetUserAdd(None, 1, {"name": name, "password": a.get("password") or "", "priv": win32netcon.USER_PRIV_USER,
                                           "flags": UF_SCRIPT | UF_NORMAL_ACCOUNT, "comment": "Criada pelo UpDown Suporte"})
-            if a.get("fullName"):
-                win32net.NetUserSetInfo(None, name, 1011, {"full_name": a["fullName"]})
-            _add(USERS, name)
-            if a.get("admin"):
-                _add(ADMINS, name)
-            if a.get("mustChange"):
-                _must_change(name)
+            try:
+                if a.get("fullName"):
+                    win32net.NetUserSetInfo(None, name, 1011, {"full_name": a["fullName"]})
+                _add(USERS, name)  # without it the account is left off the Windows sign-in screen
+                if a.get("admin"):
+                    _add(ADMINS, name)
+                if a.get("mustChange"):
+                    _must_change(name)
+            except Exception as e:  # the account exists: say so, or the panel reads it as "nothing happened"
+                msg = ERRORS.get(getattr(e, "winerror", 0)) or getattr(e, "strerror", None) or str(e)
+                raise RuntimeError(f"Conta criada, mas a configuração ficou incompleta: {msg}") from None
         elif op == "password":
             win32net.NetUserSetInfo(None, name, 1003, {"password": a.get("password") or ""})
             _flags(name, clear=UF_LOCKOUT)
