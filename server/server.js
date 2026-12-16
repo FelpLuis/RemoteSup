@@ -261,6 +261,18 @@ app.put('/api/machines/:id', (req, res) => {
   notifyAdmins();
   res.json({ ok: true });
 });
+const pendingAgents = new Map(); // agent token -> { key, info, ip, at }: refused for a bad enroll key, still retrying
+const livePending = () => [...pendingAgents].filter(([, p]) => Date.now() - Date.parse(p.at) < 60000); // agents retry every 3s
+app.get('/api/pending-machines', (req, res) => res.json(livePending().map(([, p]) => ({ key: p.key, info: p.info, ip: p.ip, at: p.at }))));
+app.post('/api/pending-machines/:key/approve', (req, res) => {
+  const hit = livePending().find(([, p]) => p.key === req.params.key);
+  if (!hit) return res.status(404).json({ error: 'Este computador parou de tentar se conectar' });
+  pendingAgents.delete(hit[0]);
+  db.machines.push({ id: id(), token: hit[0], userId: null, createdAt: now(), info: hit[1].info, ip: hit[1].ip }); // its next retry (3s) logs in with that token
+  save();
+  notifyAdmins();
+  res.json({ ok: true });
+});
 app.delete('/api/machines/:id', (req, res) => {
   db.machines = db.machines.filter(m => m.id !== req.params.id);
   agents.get(req.params.id)?.close();
@@ -276,23 +288,28 @@ app.post('/api/machines/:id/winusers', (req, res) => {
   if (!agent) return res.status(409).json({ error: 'Máquina offline' });
   const { op, ...args } = req.body;
   if (!WIN_OPS.includes(op)) return res.status(400).json({ error: 'Operação inválida' });
+  if (!m.features?.includes('winusers')) // older agents ignore the command silently
+    return res.status(409).json({ error: 'O agente desta máquina é de uma versão antiga e não sabe gerenciar contas do Windows. Publique o agente novo em Implantação e espere ele se atualizar (a máquina reconecta sozinha).' });
   const reqId = id();
-  const timer = setTimeout(() => pendingWin.delete(reqId) && res.status(504).json({ error: 'A máquina não respondeu a tempo' }), 30000);
-  pendingWin.set(reqId, { res, timer, machineId: m.id, adminId: req.adminId, op, args });
+  const p = { res, machineId: m.id, adminId: req.adminId, op, args };
+  p.timer = setTimeout(() => { pendingWin.delete(reqId); winAudit(m, p, 'A máquina não respondeu em 30 s'); res.status(504).json({ error: 'A máquina não respondeu a tempo' }); }, 30000);
+  pendingWin.set(reqId, p);
   send(agent, { type: 'winusers', reqId, op, args });
 });
 app.get('/api/audit', (req, res) => res.json((db.audit || []).slice(-300).reverse()));
+function winAudit(m, p, error) { // who did what where; never the password
+  if (p.op === 'list') return;
+  (db.audit ||= []).push({ at: now(), admin: adminName(p.adminId), machineId: m.id, machine: m.alias || m.info?.hostname || m.id, op: p.op,
+    account: p.args.name, detail: p.op === 'admin' ? (p.args.on ? 'on' : 'off') : null, ok: !error, error });
+  db.audit = db.audit.slice(-2000);
+  save();
+}
 function winResult(m, msg) {
   const p = pendingWin.get(msg.reqId);
   if (!p || p.machineId !== m.id) return; // only the machine that was asked may answer
   clearTimeout(p.timer);
   pendingWin.delete(msg.reqId);
-  if (p.op !== 'list') { // who did what where; never the password
-    (db.audit ||= []).push({ at: now(), admin: adminName(p.adminId), machineId: m.id, machine: m.alias || m.info?.hostname || m.id, op: p.op,
-      account: p.args.name, detail: p.op === 'admin' ? (p.args.on ? 'on' : 'off') : null, ok: !!msg.ok, error: msg.ok ? null : String(msg.error || '') });
-    db.audit = db.audit.slice(-2000);
-    save();
-  }
+  winAudit(m, p, msg.ok ? null : String(msg.error || 'Falha na máquina'));
   msg.ok ? p.res.json(msg.data) : p.res.status(400).json({ error: String(msg.error || 'Falha na máquina') });
 }
 app.get('/api/machines/:id/chat', (req, res) => res.json(db.chats[req.params.id] || []));
@@ -433,11 +450,15 @@ function hello(ws, msg, ip) {
   if (msg.role === 'agent') {
     let m = msg.token && db.machines.find(x => x.token === msg.token);
     if (!m) {
-      if (msg.enrollKey !== ENROLL_KEY) return send(ws, { type: 'error', error: 'Chave de registro inválida' }) || ws.close();
+      if (msg.enrollKey !== ENROLL_KEY) {
+        // e.g. a machine removed by mistake whose config.json has an old key: an admin can let it back in from the panel
+        if (msg.token) pendingAgents.set(msg.token, { key: pendingAgents.get(msg.token)?.key || id(), info: msg.info || {}, ip, at: now() });
+        return send(ws, { type: 'error', error: 'Chave de registro inválida — peça ao suporte para aprovar este computador no painel' }) || ws.close();
+      }
       m = { id: id(), token: crypto.randomBytes(24).toString('hex'), userId: null, createdAt: now() };
       db.machines.push(m);
     }
-    Object.assign(m, { info: msg.info || {}, ip, lastSeen: now() });
+    Object.assign(m, { info: msg.info || {}, features: msg.features || [], ip, lastSeen: now() });
     save();
     agents.get(m.id)?.close();
     Object.assign(ws, { role: 'agent', machineId: m.id });
@@ -505,11 +526,14 @@ function fromAdmin(ws, msg) {
       if (!agent) return send(ws, { type: 'session_end', machineId: msg.machineId, reason: 'Máquina offline' });
       if (remote.has(msg.machineId) && !owns) return send(ws, { type: 'session_end', machineId: msg.machineId, reason: 'Outro administrador já está conectado', final: true });
       remote.set(msg.machineId, ws);
-      send(agent, { type: 'session_start', admin: name });
+      send(agent, { type: 'session_start', admin: name, acks: !!msg.acks });
       notifyAdmins();
       break;
     case 'session_stop':
       if (owns) { remote.delete(msg.machineId); send(agent, { type: 'session_stop' }); notifyAdmins(); }
+      break;
+    case 'frame_ack':
+      if (owns) send(agent, { type: 'frame_ack' });
       break;
     case 'input':
     case 'file':
