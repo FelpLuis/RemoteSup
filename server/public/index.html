@@ -285,7 +285,7 @@ function logout(server = true) {
   localStorage.clear(); sessionStorage.clear(); token = null; drawer = null; render();
 }
 async function load() {
-  [data.machines, data.users, data.tickets, data.admins, data.updates] = await Promise.all(['/machines', '/users', '/tickets', '/admins', '/updates'].map(p => api(p)));
+  [data.machines, data.users, data.tickets, data.admins, data.updates, data.pending] = await Promise.all(['/machines', '/users', '/tickets', '/admins', '/updates', '/pending-machines'].map(p => api(p)));
   if (drawer) drawerChat = await api(`/machines/${drawer}/chat`);
   render();
 }
@@ -406,7 +406,11 @@ const views = {
     const list = data.machines.filter(f[ui.mf]).filter(m => has(ui.mq, mName(m), m.info?.hostname, m.user?.name, m.ip, m.info?.localIp, m.info?.winUser, m.info?.os))
       .sort((a, b) => b.online - a.online || mName(a).localeCompare(mName(b)));
     const chip = (k, l) => `<button class="chip ${ui.mf === k ? 'on' : ''}" onclick="ui.mf='${k}';render()">${l}<b>${count(k)}</b></button>`;
-    return `<div class="row" style="margin-bottom:14px"><div class="chips">${chip('all', 'Todas')}${chip('on', 'Online')}${chip('off', 'Offline')}${chip('nouser', 'Sem usuário')}</div></div>
+    const pending = (data.pending || []).map(p => `<div class="li" style="cursor:default"><div class="av pc">${I('pc')}</div><div class="t"><b>${esc(p.info.hostname || 'Computador')}</b>
+      <span class="mut">${esc(p.info.winUser || '')} · ${esc(p.info.os || '')} · ${esc(p.ip || '')} · tentando conectar com uma chave de registro diferente</span></div>
+      <button class="btn p sm" onclick="approveMachine('${p.key}')">Aprovar</button></div>`).join('');
+    return `${pending ? `<div class="card" style="margin-bottom:14px"><div class="hd"><h3>Aguardando aprovação</h3><span class="mut">aprove só computadores que você reconhece</span></div>${pending}</div>` : ''}
+    <div class="row" style="margin-bottom:14px"><div class="chips">${chip('all', 'Todas')}${chip('on', 'Online')}${chip('off', 'Offline')}${chip('nouser', 'Sem usuário')}</div></div>
     <div class="card" style="overflow:auto"><table><thead><tr><th>Máquina</th><th>Usuário vinculado</th><th class="hide-sm">Sistema</th><th class="hide-sm">Recursos</th><th class="hide-sm">Rede</th><th></th></tr></thead><tbody>
     ${list.map(m => {
       const i = m.info || {}, disk = pct(i.diskTotal - i.diskFree, i.diskTotal);
@@ -693,8 +697,11 @@ async function alias(mid) {
   const v = await modal({ title: 'Renomear máquina', fields: [{ name: 'alias', label: 'Nome de exibição', value: m.alias || '', }], text: `Deixe vazio para usar o nome do Windows (${esc(m.info?.hostname)}).` });
   if (v) api(`/machines/${mid}`, 'PUT', v).then(load).then(() => toast('Máquina renomeada'));
 }
+async function approveMachine(key) {
+  await api(`/pending-machines/${key}/approve`, 'POST'); await load(); toast('Computador aprovado — volta a ficar online em alguns segundos');
+}
 async function delMachine(mid) {
-  if (await ask('Remover máquina?', 'O app daquela máquina precisará se registrar de novo para voltar à lista.', 'Remover'))
+  if (await ask('Remover máquina?', 'Se o app daquele computador continuar rodando, ele volta sozinho (ou aparece em "Aguardando aprovação"). Para tirar de vez, desinstale o app nele.', 'Remover'))
     api(`/machines/${mid}`, 'DELETE').then(() => { closeDrawer(); load(); toast('Máquina removida'); });
 }
 async function sendChat(mid, input) {

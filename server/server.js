@@ -261,6 +261,18 @@ app.put('/api/machines/:id', (req, res) => {
   notifyAdmins();
   res.json({ ok: true });
 });
+const pendingAgents = new Map(); // agent token -> { key, info, ip, at }: refused for a bad enroll key, still retrying
+const livePending = () => [...pendingAgents].filter(([, p]) => Date.now() - Date.parse(p.at) < 60000); // agents retry every 3s
+app.get('/api/pending-machines', (req, res) => res.json(livePending().map(([, p]) => ({ key: p.key, info: p.info, ip: p.ip, at: p.at }))));
+app.post('/api/pending-machines/:key/approve', (req, res) => {
+  const hit = livePending().find(([, p]) => p.key === req.params.key);
+  if (!hit) return res.status(404).json({ error: 'Este computador parou de tentar se conectar' });
+  pendingAgents.delete(hit[0]);
+  db.machines.push({ id: id(), token: hit[0], userId: null, createdAt: now(), info: hit[1].info, ip: hit[1].ip }); // its next retry (3s) logs in with that token
+  save();
+  notifyAdmins();
+  res.json({ ok: true });
+});
 app.delete('/api/machines/:id', (req, res) => {
   db.machines = db.machines.filter(m => m.id !== req.params.id);
   agents.get(req.params.id)?.close();
@@ -438,7 +450,11 @@ function hello(ws, msg, ip) {
   if (msg.role === 'agent') {
     let m = msg.token && db.machines.find(x => x.token === msg.token);
     if (!m) {
-      if (msg.enrollKey !== ENROLL_KEY) return send(ws, { type: 'error', error: 'Chave de registro inválida' }) || ws.close();
+      if (msg.enrollKey !== ENROLL_KEY) {
+        // e.g. a machine removed by mistake whose config.json has an old key: an admin can let it back in from the panel
+        if (msg.token) pendingAgents.set(msg.token, { key: pendingAgents.get(msg.token)?.key || id(), info: msg.info || {}, ip, at: now() });
+        return send(ws, { type: 'error', error: 'Chave de registro inválida — peça ao suporte para aprovar este computador no painel' }) || ws.close();
+      }
       m = { id: id(), token: crypto.randomBytes(24).toString('hex'), userId: null, createdAt: now() };
       db.machines.push(m);
     }
