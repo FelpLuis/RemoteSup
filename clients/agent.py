@@ -11,6 +11,7 @@ import queue
 import socket
 import sys
 import threading
+import zlib
 import time
 import tkinter as tk
 from tkinter import messagebox, ttk
@@ -68,8 +69,12 @@ def follow_input_desktop():
 class Streamer:
     def __init__(self):
         self.active = False
+        self.acks = False  # viewer confirms each frame: never more than one frame in flight, so no backlog/lag
+        self.ack = threading.Event()
 
-    def start(self):
+    def start(self, acks=False):
+        self.acks = acks
+        self.ack.set()
         if not self.active:
             self.active = True
             threading.Thread(target=self._run, daemon=True).start()
@@ -77,7 +82,10 @@ class Streamer:
     def _run(self):
         follow_input_desktop()
         sct = mss.mss()  # mss must live in the thread that grabs
+        last, idle = None, 0
         while self.active:
+            if self.acks and not self.ack.wait(3):  # viewer gone quiet: keep going slowly rather than stall forever
+                self.ack.set()
             t = time.time()
             if follow_input_desktop():  # logon screen / UAC came up (or went away): grab from the new desktop
                 sct.close()
@@ -85,11 +93,18 @@ class Streamer:
             mon = sct.monitors[1]  # shortcut: primary monitor only; add a monitor picker if multi-screen support is needed
             try:
                 shot = sct.grab(mon)
+                crc = zlib.crc32(shot.bgra)
+                idle = idle + 1 if crc == last else 0
+                if 0 < idle < 20:  # screen unchanged: send nothing (a refresh every ~2s covers a lost frame)
+                    time.sleep(0.1)
+                    continue
+                last = crc
                 im = Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
                 im.thumbnail((1600, 1600))
                 buf = io.BytesIO()
                 im.save(buf, "JPEG", quality=55)
-                # shortcut: full JPEG every ~8 fps, no diffing/backpressure; fine on LAN, use a video codec for slow links.
+                # shortcut: whole JPEG per change, paced by the viewer's acks; a video codec would need less bandwidth.
+                self.ack.clear()
                 link.send({"type": "frame", "data": base64.b64encode(buf.getvalue()).decode()})
             except Exception as e:  # grab fails for a moment while desktops switch; keep streaming
                 print("captura:", e)
@@ -136,8 +151,10 @@ def on_message(m):
             return do_input(m)
         if t == "winusers":  # Windows accounts can take seconds: never hold up the link thread
             return threading.Thread(target=winusers_job, args=(m,), daemon=True).start()
+        if t == "frame_ack":
+            return streamer.ack.set()
         if t == "session_start":
-            streamer.start()
+            streamer.start(bool(m.get("acks")))
         elif t == "session_stop":
             streamer.active = False
         elif t == "file":

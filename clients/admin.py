@@ -190,7 +190,7 @@ class Viewer:
 
     def start(self):
         self.waiting = self.live = False
-        self.app.link.send({"type": "session_start", "machineId": self.mid})
+        self.app.link.send({"type": "session_start", "machineId": self.mid, "acks": True})
 
     def ended(self, m):
         if self.keep.get() and not m.get("final"):  # never retry when the user ended it or another tech holds it
@@ -606,6 +606,7 @@ class App:
         for mid, data in frames.items():
             if mid in self.viewers:
                 self.viewers[mid].frame(data)
+                self.link.send({"type": "frame_ack", "machineId": mid})  # agent sends the next frame only now
         self.root.after(30, self.pump)
 
     def auto_update(self, sha):

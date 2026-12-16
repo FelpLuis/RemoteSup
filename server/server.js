@@ -526,11 +526,14 @@ function fromAdmin(ws, msg) {
       if (!agent) return send(ws, { type: 'session_end', machineId: msg.machineId, reason: 'Máquina offline' });
       if (remote.has(msg.machineId) && !owns) return send(ws, { type: 'session_end', machineId: msg.machineId, reason: 'Outro administrador já está conectado', final: true });
       remote.set(msg.machineId, ws);
-      send(agent, { type: 'session_start', admin: name });
+      send(agent, { type: 'session_start', admin: name, acks: !!msg.acks });
       notifyAdmins();
       break;
     case 'session_stop':
       if (owns) { remote.delete(msg.machineId); send(agent, { type: 'session_stop' }); notifyAdmins(); }
+      break;
+    case 'frame_ack':
+      if (owns) send(agent, { type: 'frame_ack' });
       break;
     case 'input':
     case 'file':
