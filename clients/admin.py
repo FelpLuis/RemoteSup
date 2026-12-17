@@ -179,6 +179,8 @@ class Viewer:
         s.bind("<MouseWheel>", lambda e: self.send({"kind": "wheel", "delta": e.delta}))
         s.bind("<KeyPress>", lambda e: self.key(e, "keydown"))
         s.bind("<KeyRelease>", lambda e: self.key(e, "keyup"))
+        s.bind("<FocusOut>", lambda e: self.release())  # Alt+Tab etc.: the key-ups would go to another window
+        self.down = {}  # keycode -> name sent on key-down, so the key-up releases the very same key
         self.win.protocol("WM_DELETE_WINDOW", self.close)
         self.start()
         s.focus_set()
@@ -203,6 +205,11 @@ class Viewer:
     def send(self, m):
         self.app.link.send({"type": "input", "machineId": self.mid, **m})
 
+    def release(self):
+        if self.down:
+            self.down.clear()
+            self.send({"kind": "release"})
+
     def mouse(self, e, kind, button="left"):
         if not self.box:
             return
@@ -214,8 +221,11 @@ class Viewer:
         self.send({"kind": kind, "x": x, "y": y, "button": button})
 
     def key(self, e, kind):
-        k = keyname(e)
+        # key-up may map differently (Shift released first, or e.char empty on release): reuse the key-down name
+        k = keyname(e) if kind == "keydown" else self.down.pop(e.keycode, None) or keyname(e)
         if k:
+            if kind == "keydown":
+                self.down[e.keycode] = k
             self.send({"kind": kind, "key": k})
         return "break"  # keep Tab/Alt etc. from acting on this window
 
