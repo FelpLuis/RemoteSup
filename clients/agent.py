@@ -4,6 +4,7 @@ Windows: `UpDownSuporte.exe` installs/starts the service; the service runs `--se
 `--uninstall` removes the service. On other OSes (dev) it just runs the window.
 """
 import base64
+import ctypes
 import io
 import os
 import platform
@@ -115,6 +116,30 @@ class Streamer:
 streamer = Streamer()
 
 
+# Windows treats these as numpad keys unless flagged "extended": with NumLock on it then fakes Shift up/down
+# around them, and Shift+arrow selections leave Shift logically stuck on the remote PC.
+EXTENDED = {"left": 0x25, "up": 0x26, "right": 0x27, "down": 0x28, "home": 0x24, "end": 0x23, "pageup": 0x21,
+            "pagedown": 0x22, "insert": 0x2D, "delete": 0x2E}
+held = set()  # keys the technician holds down right now, released if the session drops mid-press
+
+
+def key(name, down):
+    (held.add if down else held.discard)(name)
+    if WIN and name in EXTENDED:
+        ctypes.windll.user32.keybd_event(EXTENDED[name], 0, 0x1 | (0 if down else 0x2), 0)
+    else:
+        (pyautogui.keyDown if down else pyautogui.keyUp)(name)
+
+
+def release_keys():
+    for name in held | {"shiftleft", "shiftright", "ctrlleft", "ctrlright", "altleft", "altright"}:
+        try:
+            key(name, False)
+        except Exception:
+            pass
+    held.clear()
+
+
 def do_input(m):
     follow_input_desktop()
     w, h = pyautogui.size()
@@ -127,10 +152,10 @@ def do_input(m):
         pyautogui.mouseUp(button=m.get("button", "left"))
     elif k == "wheel":
         pyautogui.scroll(int(m["delta"]))
-    elif k == "keydown":
-        pyautogui.keyDown(m["key"])
-    elif k == "keyup":
-        pyautogui.keyUp(m["key"])
+    elif k in ("keydown", "keyup"):
+        key(m["key"], k == "keydown")
+    elif k == "release":
+        release_keys()
 
 
 def save_file(m):
@@ -157,6 +182,7 @@ def on_message(m):
             streamer.start(bool(m.get("acks")))
         elif t == "session_stop":
             streamer.active = False
+            release_keys()
         elif t == "file":
             m = {"type": "file_saved", "path": save_file(m), "from": m.get("from")}
         elif t == "welcome":
@@ -164,6 +190,8 @@ def on_message(m):
             save_json(STATE_FILE, state)
         elif t == "_disconnected":
             streamer.active = False
+            if held:
+                release_keys()
         elif t == "update":
             pending_update["sha"] = m["sha256"]  # a newer publish while waiting replaces the older one
             if not pending_update["running"]:
