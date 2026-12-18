@@ -21,7 +21,7 @@ import mss
 import winusers
 import psutil
 import pyautogui
-from PIL import Image
+from PIL import Image, ImageTk
 
 from common import (BAD, BG, asset, CARD, CYAN, FONT, LILAC, LINE, MUTED, SIDE, SOFT, TXT, ChatView, Link, Shell, StatusPill, app_dir,
                     card, data_dir, entry_row, load_json, px, save_json, stripe, tile, update_exe, when, win11)
@@ -202,6 +202,75 @@ def on_message(m):
     ui.put(m)
 
 
+def win_user():
+    return winservice.console_user() if WIN else os.environ.get("USER", "")
+
+
+class AlertWin:
+    """Full-screen notice: can't be closed or covered; "Estou ciente" unlocks after minSeconds and a ticked box."""
+
+    def __init__(self, root, m, done):
+        self.m, self.done, self.left, self.shown = m, done, int(m.get("minSeconds") or 0), time.time()
+        w = self.win = tk.Toplevel(root)
+        w.title(m["title"])
+        w.configure(bg=SIDE)
+        w.attributes("-topmost", True)
+        sw, sh = w.winfo_screenwidth(), w.winfo_screenheight()
+        w.geometry(f"{sw}x{sh}+0+0")
+        w.attributes("-fullscreen", True)
+        w.protocol("WM_DELETE_WINDOW", lambda: None)  # Alt+F4 does nothing: the only way out is to acknowledge
+        card = tk.Frame(w, bg=CARD, padx=px(32), pady=px(26))
+        card.place(relx=.5, rely=.5, anchor="center", width=min(sw - px(40), px(900)))
+        tk.Label(card, text="⚠  COMUNICADO", bg=CARD, fg=BAD, font=(FONT, 10, "bold")).pack(anchor="w")
+        tk.Label(card, text=m["title"], bg=CARD, fg=TXT, font=(FONT, 20, "bold"), wraplength=px(830), justify="left").pack(anchor="w", pady=(4, 2))
+        tk.Label(card, text=f"Enviado por {m.get('by', 'Suporte')}", bg=CARD, fg=MUTED, font=(FONT, 9)).pack(anchor="w", pady=(0, 12))
+        if m.get("image"):
+            try:
+                im = Image.open(io.BytesIO(base64.b64decode(m["image"])))
+                im.thumbnail((min(sw - px(100), px(836)), int(sh * .45)))
+                self.photo = ImageTk.PhotoImage(im)
+                tk.Label(card, image=self.photo, bg=CARD).pack(pady=(0, 12))
+            except Exception as e:
+                print("imagem do alerta:", e)
+        if m.get("text"):
+            lines = min(max(m["text"].count("\n") + len(m["text"]) // 90 + 1, 2), 12)
+            t = tk.Text(card, height=lines, wrap="word", font=(FONT, 11), bg=CARD, fg=TXT, relief="flat", highlightthickness=0, cursor="arrow")
+            t.insert("1.0", m["text"])
+            t.config(state="disabled")
+            t.pack(fill="x", pady=(0, 14))
+        self.ok_var = tk.BooleanVar()
+        tk.Checkbutton(card, text="Li e estou ciente deste comunicado", variable=self.ok_var, command=self.refresh, bg=CARD, fg=TXT,
+                       activebackground=CARD, selectcolor=CARD, font=(FONT, 10)).pack(anchor="w")
+        self.btn = tk.Button(card, text="", command=self.confirm, state="disabled", bg=LILAC, fg="white", disabledforeground="#e8e4ff",
+                             activebackground=SIDE, activeforeground="white", relief="flat", font=(FONT, 11, "bold"), padx=px(18), pady=px(8), cursor="hand2")
+        self.btn.pack(anchor="e", pady=(12, 0))
+        self.countdown()
+        self.keep_on_top()
+
+    def countdown(self):
+        self.refresh()
+        if self.left > 0:
+            self.left -= 1
+            self.win.after(1000, self.countdown)
+
+    def refresh(self):
+        if self.left > 0:
+            self.btn.config(text=f"Leia com atenção… {self.left}s", state="disabled")
+        else:
+            self.btn.config(text="Confirmar ciência", state="normal" if self.ok_var.get() else "disabled")
+
+    def keep_on_top(self):  # other apps can't cover it while it waits
+        if self.win.winfo_exists():
+            self.win.lift()
+            self.win.attributes("-topmost", True)
+            self.win.after(1500, self.keep_on_top)
+
+    def confirm(self):
+        if self.left <= 0 and self.ok_var.get():
+            self.done(self.m["id"], int(time.time() - self.shown))
+            self.win.destroy()
+
+
 def winusers_job(m):
     try:
         reply = {"ok": True, "data": winusers.run(m.get("op"), m.get("args") or {})}
@@ -237,6 +306,7 @@ class App:
 
     def __init__(self, root):
         self.root, self.tickets, self.sel, self._last = root, [], None, []
+        self.alert_q, self.alert_open, self.acked = [], None, {}  # acked: id -> ack message, resent if the server re-sends
         root.title("UpDown Suporte")
         root.geometry(f"{px(900)}x{px(620)}")
         root.minsize(px(520), px(480))
@@ -405,8 +475,37 @@ class App:
             self.set_session(m.get("admin"))
         elif t == "session_stop":
             self.set_session(None)
+        elif t == "alert":
+            self.show_alert(m)
+        elif t == "alert_cancel":
+            self.alert_q = [x for x in self.alert_q if x["id"] != m["id"]]
+            if self.alert_open and self.alert_open.m["id"] == m["id"]:
+                self.alert_open.win.destroy()
+                self.next_alert()
         elif t == "file_saved":
             messagebox.showinfo("UpDown Suporte", f"{m.get('from')} enviou um arquivo para você:\n\n{m['path']}")
+
+    def show_alert(self, m):
+        if m["id"] in self.acked:  # confirmed while the link was down: the server never got it
+            return link.send(self.acked[m["id"]])
+        if any(x["id"] == m["id"] for x in self.alert_q) or (self.alert_open and self.alert_open.m["id"] == m["id"]):
+            return  # the server re-sends pending alerts on every reconnect
+        self.alert_q.append(m)
+        self.next_alert()
+
+    def next_alert(self):
+        if self.alert_open and self.alert_open.win.winfo_exists():
+            return  # one at a time
+        self.alert_open = None
+        if self.alert_q:
+            m = self.alert_q.pop(0)
+            self.alert_open = AlertWin(self.root, m, self.alert_done)
+            link.send({"type": "alert_seen", "id": m["id"]})
+
+    def alert_done(self, aid, seconds):
+        self.acked[aid] = {"type": "alert_ack", "id": aid, "winUser": win_user(), "seconds": seconds}
+        link.send(self.acked[aid])
+        self.root.after(50, self.next_alert)
 
     def set_session(self, admin):
         if admin:

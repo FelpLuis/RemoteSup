@@ -175,7 +175,7 @@
 
   @media (max-width:1100px) { .kpis { grid-template-columns:repeat(2, 1fr); } .two, .split { grid-template-columns:1fr; } .conv { height:auto; } .msgs { max-height:420px; } }
   @media (max-width:760px) {
-    .shell { grid-template-columns:1fr; } aside { position:static; height:auto; flex-direction:row; flex-wrap:wrap; align-items:center; padding:10px; }
+    .shell { grid-template-columns:minmax(0, 1fr); grid-template-rows:auto 1fr; } aside { min-width:0; position:static; height:auto; min-height:0; align-content:flex-start; gap:8px; flex-direction:row; flex-wrap:wrap; align-items:center; padding:10px; }
     aside .logo { padding:4px 8px; } aside nav { flex-direction:row; overflow-x:auto; order:3; flex-basis:100%; min-width:0; } body { overflow-x:hidden; } aside nav button span.t { display:none; } aside .me { margin:0 0 0 auto; border:0; padding:0; } aside .me .nm { display:none; }
     .top, .content { padding-left:14px; padding-right:14px; } .top { flex-wrap:wrap; gap:10px; } .search input { width:100%; } .hide-sm { display:none; }
     .login { grid-template-columns:1fr; } .login .art { display:none; }
@@ -226,6 +226,7 @@ const P = {
   arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>',
   alert: '<path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17h.01"/>',
   chart: '<path d="M4 20V4M4 20h16M8 16v-5M12 16V8M16 16v-3"/>',
+  bell: '<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4"/>',
   tree: '<rect x="3" y="3" width="7" height="5" rx="1"/><rect x="14" y="9" width="7" height="5" rx="1"/><rect x="14" y="16" width="7" height="5" rx="1"/><path d="M6.5 8v10.5H14M6.5 11.5H14"/>',
   folder: '<path d="M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/>',
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
@@ -257,6 +258,7 @@ function modal({ title, text = '', fields = [], ok = 'Salvar', danger = false })
     $('#dlg').innerHTML = `<div class="modal" role="dialog" aria-modal="true"><h3>${esc(title)}</h3>${text ? `<p>${text}</p>` : ''}
       <form>${fields.map(f => `<label>${esc(f.label)}${f.options
         ? `<select name="${f.name}">${f.options.map(([v, l]) => `<option value="${esc(v)}" ${v === f.value ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`
+        : f.type === 'file' ? `<input name="${f.name}" type="file" accept="image/png,image/jpeg">`
         : f.type === 'textarea' ? `<textarea name="${f.name}" rows="4" ${f.required ? 'required' : ''}>${esc(f.value)}</textarea>`
         : `<input name="${f.name}" type="${f.type || 'text'}" value="${esc(f.value)}" ${f.required ? 'required' : ''} autocomplete="off">`}</label>`).join('')}
       <div class="ft"><button type="button" class="btn" data-x>Cancelar</button><button class="btn ${danger ? 'd' : 'p'}">${esc(ok)}</button></div></form></div>
@@ -285,7 +287,8 @@ function logout(server = true) {
   localStorage.clear(); sessionStorage.clear(); token = null; drawer = null; render();
 }
 async function load() {
-  [data.machines, data.users, data.tickets, data.admins, data.updates, data.pending] = await Promise.all(['/machines', '/users', '/tickets', '/admins', '/updates', '/pending-machines'].map(p => api(p)));
+  [data.machines, data.users, data.tickets, data.admins, data.updates, data.pending, data.alerts] = await Promise.all(['/machines', '/users', '/tickets', '/admins', '/updates', '/pending-machines', '/alerts'].map(p => api(p)));
+  if (tab === 'alerts' && alertRep) alertRep = await api(`/alerts/${alertRep.id}`);
   if (drawer) drawerChat = await api(`/machines/${drawer}/chat`);
   render();
 }
@@ -309,7 +312,7 @@ const machineName = id => { const m = data.machines.find(x => x.id === id); retu
 const adminName = id => data.admins.find(a => a.id === id)?.name || '—';
 const has = (q, ...vals) => !q || vals.some(v => String(v ?? '').toLowerCase().includes(q.toLowerCase()));
 const openTickets = () => data.tickets.filter(t => t.status !== 'fechado');
-const go = (t, extra) => { tab = t; Object.assign(ui, extra); render(); if (t === 'reports') loadReport(); if (t === 'dir') loadAudit(); };
+const go = (t, extra) => { tab = t; Object.assign(ui, extra); render(); if (t === 'reports') loadReport(); if (t === 'dir') loadAudit(); if (t === 'alerts') alertRep = null; };
 // ---------- reports (served from the tickets database) ----------
 const day = d => d.toISOString().slice(0, 10);
 let report = null, rFrom = day(new Date(Date.now() - 29 * 864e5)), rTo = day(new Date());
@@ -332,7 +335,7 @@ function bar(p) { return p == null ? '' : `<div class="bar ${p > 90 ? 'xhi' : p 
 
 // ---------- render ----------
 const PAGES = {
-  home: ['Visão geral', 'home'], machines: ['Máquinas', 'pc'], dir: ['Diretório', 'tree'], tickets: ['Chamados', 'ticket'],
+  home: ['Visão geral', 'home'], machines: ['Máquinas', 'pc'], dir: ['Diretório', 'tree'], alerts: ['Alertas', 'bell'], tickets: ['Chamados', 'ticket'],
   reports: ['Relatórios', 'chart'], users: ['Usuários', 'users'], admins: ['Técnicos', 'shield'], deploy: ['Implantação', 'rocket'],
 };
 function render() {
@@ -369,6 +372,9 @@ const tools = {
   dir: () => dirM ? `<button class="btn" onclick="moveOu('${dirM}')">${I('folder')} Mover de unidade</button>
     <button class="btn p" onclick="newAccount()" ${data.machines.find(m => m.id === dirM)?.online ? '' : 'disabled'}>${I('plus')} Nova conta</button>`
     : `<button class="btn" onclick="bulkOu()" ${ui.ou == null ? 'disabled title="Escolha uma unidade"' : ''}>${I('users')} Aplicar na unidade</button>`,
+  alerts: () => alertRep ? `<button class="btn" onclick="alertRep=null;render()">Voltar</button><button class="btn" onclick="alertCsv()">Exportar CSV</button>
+      ${alertRep.canceled ? '' : `<button class="btn d" onclick="cancelAlert('${alertRep.id}')">Cancelar alerta</button>`}`
+    : `<button class="btn p" onclick="newAlert()">${I('plus')} Novo alerta</button>`,
   admins: () => `<button class="btn p" onclick="adminForm()">${I('plus')} Novo técnico</button>`,
   reports: () => `<label class="mut">De <input type="date" id="rf" value="${rFrom}" onchange="rFrom=this.value;loadReport()"></label>
     <label class="mut">até <input type="date" id="rt" value="${rTo}" onchange="rTo=this.value;loadReport()"></label>
@@ -518,6 +524,26 @@ const views = {
     return `<div class="split"><div class="card tlist">${tree}</div><div class="stack">${right}${log}</div></div>`;
   },
 
+  alerts() {
+    const pctOf = a => Math.round(a.acked / Math.max(a.total, 1) * 100);
+    if (!alertRep) return `<div class="card" style="overflow:auto"><table><thead><tr><th>Alerta</th><th class="hide-sm">Destino</th><th>Ciência</th><th class="hide-sm">Enviado</th></tr></thead><tbody>
+      ${(data.alerts || []).map(a => `<tr style="cursor:pointer" onclick="openAlert('${a.id}')"><td><b>${esc(a.title)}</b>${a.canceled ? ' <span class="pill">Cancelado</span>' : ''}<div class="mut">${esc(a.text.slice(0, 90))}</div></td>
+        <td class="hide-sm">${esc(a.targetLabel || '')}</td><td><b>${a.acked}</b> de ${a.total}<div class="bar"><i style="width:${pctOf(a)}%;background:var(--ok)"></i></div></td><td class="hide-sm">${fmt(a.createdAt)}<div class="mut">${esc(a.by)}</div></td></tr>`).join('')
+        || `<tr><td colspan="4"><div class="empty">${I('bell')}<div>Nenhum alerta enviado</div><div class="mut">Mande um comunicado que aparece na tela inteira dos computadores e só fecha quando o usuário confirmar a ciência.</div></div></td></tr>`}</tbody></table></div>`;
+    const a = alertRep, rows = a.rows, waiting = rows.filter(r => r.seenAt && !r.ack).length, notYet = rows.filter(r => !r.seenAt).length;
+    const st = r => r.ack ? `<span class="pill ok">Ciente</span><div class="mut">${[fmt(r.ack.at), esc(r.ack.winUser || ''), r.ack.seconds ? `leu por ${r.ack.seconds}s` : ''].filter(Boolean).join(' · ')}</div>`
+      : r.seenAt ? `<span class="pill em_atendimento">Na tela, aguardando</span><div class="mut">desde ${fmt(r.seenAt)}</div>`
+      : `<span class="pill">Não entregue</span><div class="mut">${r.online ? 'online' : 'offline — aparece quando ligar'}</div>`;
+    return `<div class="stack"><div class="card"><div class="hd"><div style="flex:1;min-width:0"><h3>${esc(a.title)}</h3><div class="mut">${esc(a.targetLabel || '')} · ${fmt(a.createdAt)} por ${esc(a.by)}${a.minSeconds ? ` · leitura mínima ${a.minSeconds}s` : ''}${a.canceled ? ' · <b>cancelado</b>' : ''}</div></div></div>
+      <div class="bd">${a.imageData ? `<img src="${a.imageData}" style="max-width:100%;max-height:260px;border-radius:10px;display:block;margin-bottom:12px">` : ''}<div style="white-space:pre-wrap">${esc(a.text)}</div>
+        <div class="kpis" style="grid-template-columns:repeat(3,1fr);margin:16px 0 0">
+          <div><div style="font-size:24px;font-weight:800;color:var(--ok)">${a.acked}<span class="mut" style="font-size:14px"> / ${a.total}</span></div><div class="mut">confirmaram ciência</div></div>
+          <div><div style="font-size:24px;font-weight:800">${waiting}</div><div class="mut">na tela, aguardando</div></div>
+          <div><div style="font-size:24px;font-weight:800">${notYet}</div><div class="mut">ainda não entregue</div></div></div></div></div>
+      <div class="card" style="overflow:auto"><table><thead><tr><th>Computador</th><th class="hide-sm">Usuário vinculado</th><th>Situação</th></tr></thead><tbody>
+        ${rows.map(r => `<tr><td><b>${esc(r.machine)}</b><div class="mut">${esc(r.ou || 'Sem unidade')}</div></td><td class="hide-sm">${esc(r.user || '—')}</td><td>${st(r)}</td></tr>`).join('')}</tbody></table></div></div>`;
+  },
+
   admins: () => `<div class="card" style="overflow:auto"><table><thead><tr><th>Técnico</th><th>Login</th><th>App do técnico</th><th>Chamados ativos</th><th></th></tr></thead><tbody>
     ${data.admins.map(a => `<tr><td><div class="who"><div class="av sm">${esc(initials(a.name))}</div><b>${esc(a.name)}${a.id === me.id ? ' <span class="mut">(você)</span>' : ''}</b></div></td><td>${esc(a.username)}</td>
       <td><span class="pill ${a.online ? 'ok' : ''}">${a.online ? 'Aberto' : 'Fechado'}</span></td>
@@ -647,6 +673,45 @@ async function bulkOu() {
   await modal({ title: 'Resultado', ok: 'OK', text: `${on.length - errs.length} de ${on.length} computadores online concluíram.`
     + (errs.length ? `<br><br><b>Falhas:</b><br>${errs.map(esc).join('<br>')}` : '') + (off.length ? `<br><br><b>Offline (não aplicado):</b> ${off.map(esc).join(', ')}` : '') });
   loadAudit();
+}
+
+// ---------- alerts ----------
+let alertRep = null; // open report: GET /alerts/:id
+async function openAlert(aid) { alertRep = await api(`/alerts/${aid}`); render(); }
+const shrinkImage = file => new Promise((ok, bad) => { // JPEG, max 1600px: keeps the upload and every machine's download small
+  const img = new Image(), url = URL.createObjectURL(file);
+  img.onload = () => {
+    const k = Math.min(1, 1600 / Math.max(img.width, img.height)), c = document.createElement('canvas');
+    c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+    URL.revokeObjectURL(url); ok(c.toDataURL('image/jpeg', .85));
+  };
+  img.onerror = () => bad(new Error('Imagem inválida')); img.src = url;
+});
+async function newAlert() {
+  const ous = [...new Set(data.machines.map(m => m.ou || ''))].sort();
+  const v = await modal({ title: 'Novo alerta', text: 'Aparece em tela cheia nos computadores e só fecha quando o usuário confirmar que está ciente. Computadores desligados recebem quando ligarem.', ok: 'Enviar alerta', fields: [
+    { name: 'title', label: 'Título', required: true }, { name: 'text', label: 'Mensagem', type: 'textarea' }, { name: 'image', label: 'Imagem (opcional, JPG ou PNG)', type: 'file' },
+    { name: 'target', label: 'Enviar para', value: 'all', options: [['all', `Todos os computadores (${data.machines.length})`], ...ous.map(o => ['ou:' + o, `Unidade: ${o || 'Sem unidade'}`]),
+      ...data.machines.slice().sort((a, b) => mName(a).localeCompare(mName(b))).map(m => ['m:' + m.id, `Computador: ${mName(m)}`])] },
+    { name: 'minSeconds', label: 'Tempo mínimo de leitura antes de liberar o botão', value: '10', options: [['0', 'Sem mínimo'], ['10', '10 segundos'], ['30', '30 segundos'], ['60', '1 minuto'], ['120', '2 minutos']] }] });
+  if (!v) return;
+  let image = null;
+  try { if (v.image?.size) image = await shrinkImage(v.image); } catch (e) { return toast(e.message, 'bad'); }
+  const a = await api('/alerts', 'POST', { ...v, image });
+  toast(`Alerta enviado para ${a.total} computador${a.total > 1 ? 'es' : ''}`);
+  await load(); openAlert(a.id);
+}
+async function cancelAlert(aid) {
+  if (await ask('Cancelar alerta?', 'Ele some das telas onde ainda está aberto e não é mais entregue. O relatório até aqui fica guardado.', 'Cancelar alerta'))
+    { await api(`/alerts/${aid}`, 'DELETE'); await load(); openAlert(aid); }
+}
+function alertCsv() {
+  const a = alertRep, q = s => `"${String(s ?? '').replace(/"/g, '""')}"`;
+  const lines = [['Computador', 'Unidade', 'Usuário vinculado', 'Situação', 'Confirmado em', 'Conta do Windows', 'Segundos na tela'].map(q).join(';'),
+    ...a.rows.map(r => [r.machine, r.ou, r.user, r.ack ? 'Ciente' : r.seenAt ? 'Na tela, aguardando' : 'Não entregue', r.ack ? fmt(r.ack.at) : '', r.ack?.winUser, r.ack?.seconds].map(q).join(';'))];
+  const link = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv' })), download: `alerta-${a.title.slice(0, 40)}.csv` });
+  link.click();
 }
 
 // ---------- machine drawer ----------
