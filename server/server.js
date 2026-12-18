@@ -115,6 +115,7 @@ function pushAgentState(machineId) {
     type: 'state',
     user: db.users.find(u => u.id === m.userId) || null,
     tickets: db.tickets.filter(t => t.machineId === machineId),
+    alerts: agentAlerts(machineId),
   });
 }
 function addChat(machineId, from, text, side) {
@@ -273,53 +274,112 @@ app.post('/api/pending-machines/:key/approve', (req, res) => {
   notifyAdmins();
   res.json({ ok: true });
 });
-// alerts: full-screen notices the user must read and acknowledge; the acks are the report
+// alerts: full-screen notices the user must read and acknowledge. Each firing is a "round" with its own acks
+// (the report); a schedule (week days + times, optional end date) fires new rounds by itself.
 const ALERT_DIR = path.join(path.dirname(DATA_FILE), 'alerts');
-const alertMsg = a => ({ type: 'alert', id: a.id, title: a.title, text: a.text, minSeconds: a.minSeconds, by: a.by, at: a.createdAt,
-  image: a.image ? fs.readFileSync(path.join(ALERT_DIR, a.id + a.image)).toString('base64') : null });
-function pushAlerts(mid) { // on every agent login: what it still has to show (also covers machines that were offline)
-  for (const a of db.alerts || []) if (!a.canceled && a.targets.includes(mid) && !a.acks[mid]) send(agents.get(mid), alertMsg(a));
+const ALERT_TZ = process.env.ALERT_TZ || cfg.alertTz || 'America/Sao_Paulo'; // schedules are in office time, not the server's UTC
+for (const a of db.alerts) if (!a.rounds) { // alerts made before rounds existed: their acks become round 1
+  a.rounds = [{ at: a.createdAt, acks: a.acks || {}, seen: a.seen || {}, errors: a.errors || {} }];
+  delete a.acks; delete a.seen; delete a.errors;
 }
-const alertSummary = ({ targets, acks, seen, ...a }) => ({ ...a, total: targets.length, acked: Object.keys(acks).length, seen: Object.keys(seen).length });
-app.get('/api/alerts', (req, res) => res.json((db.alerts || []).slice().reverse().map(alertSummary)));
+const lastRound = a => a.rounds[a.rounds.length - 1];
+const alertMsg = (a, review) => ({ type: 'alert', id: a.id, round: a.rounds.length - 1, title: a.title, text: a.text, minSeconds: a.minSeconds, by: a.by,
+  at: lastRound(a)?.at || a.createdAt, review: !!review, image: a.image ? fs.readFileSync(path.join(ALERT_DIR, a.id + a.image)).toString('base64') : null });
+function pushAlerts(mid) { // on every agent login: what it still has to show (also covers machines that were offline)
+  for (const a of db.alerts) if (!a.canceled && a.rounds.length && a.targets.includes(mid) && !lastRound(a).acks[mid]) send(agents.get(mid), alertMsg(a));
+}
+const agentAlerts = mid => db.alerts.filter(a => !a.canceled && a.rounds.length && a.targets.includes(mid)).slice(-100).reverse()
+  .map(a => ({ id: a.id, title: a.title, by: a.by, at: lastRound(a).at, ackedAt: lastRound(a).acks[mid]?.at || null }));
+function fireAlert(a) {
+  a.rounds.push({ at: now(), acks: {}, seen: {}, errors: {} });
+  save();
+  a.targets.forEach(mid => { send(agents.get(mid), alertMsg(a)); pushAgentState(mid); });
+  notifyAdmins();
+}
+function localNow() {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: ALERT_TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', weekday: 'short', hourCycle: 'h23' })
+    .formatToParts(new Date()).map(x => [x.type, x.value]));
+  return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}`, dow: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(p.weekday) };
+}
+function nextFire(a, n = localNow()) { // "YYYY-MM-DD HH:MM" in ALERT_TZ, or null when the schedule is over
+  const s = a.schedule;
+  if (!s || a.canceled) return null;
+  for (let d = 0; d < 8; d++) {
+    const date = new Date(Date.parse(n.date + 'T00:00Z') + d * 864e5).toISOString().slice(0, 10);
+    if (s.until && date > s.until) return null;
+    if (!s.days.includes((n.dow + d) % 7)) continue;
+    const t = s.times.find(t => d > 0 || t > n.time);
+    if (t) return `${date} ${t}`;
+  }
+  return null;
+}
+setInterval(() => { // minute check; a minute the server was down is skipped, not caught up
+  const n = localNow(), key = n.date + ' ' + n.time;
+  for (const a of db.alerts) {
+    const s = a.schedule;
+    if (s && !a.canceled && !(s.until && n.date > s.until) && s.days.includes(n.dow) && s.times.includes(n.time) && a.lastFire !== key) { a.lastFire = key; fireAlert(a); }
+  }
+}, 15000);
+const alertSummary = a => {
+  const r = lastRound(a);
+  return { id: a.id, title: a.title, text: a.text, image: a.image, minSeconds: a.minSeconds, createdAt: a.createdAt, by: a.by, targetLabel: a.targetLabel,
+    canceled: a.canceled || null, schedule: a.schedule || null, next: nextFire(a), total: a.targets.length, rounds: a.rounds.length,
+    lastAt: r?.at || null, acked: r ? Object.keys(r.acks).length : 0, seen: r ? Object.keys(r.seen).length : 0 };
+};
+app.get('/api/alerts', (req, res) => res.json(db.alerts.slice().reverse().map(alertSummary)));
 app.get('/api/alerts/:id', (req, res) => {
   const a = find('alerts', req, res); if (!a) return;
-  const rows = a.targets.map(mid => {
+  const ri = req.query.round != null && a.rounds[+req.query.round] ? +req.query.round : a.rounds.length - 1, r = a.rounds[ri];
+  const rows = !r ? [] : a.targets.map(mid => {
     const m = db.machines.find(x => x.id === mid);
     return { machineId: mid, machine: m ? m.alias || m.info?.hostname || mid : '(removida)', ou: m?.ou || '', user: db.users.find(u => u.id === m?.userId)?.name || '',
-      online: agents.has(mid), seenAt: a.seen[mid] || null, ack: a.acks[mid] || null };
+      online: agents.has(mid), outdated: !!m && !m.features?.includes('alerts'), error: r.errors[mid] || null, seenAt: r.seen[mid] || null, ack: r.acks[mid] || null };
   });
-  res.json({ ...alertSummary(a), rows, imageData: a.image ? `data:image/${a.image.slice(1)};base64,` + alertMsg(a).image : null });
+  res.json({ ...alertSummary(a), round: ri, roundList: a.rounds.map((x, i) => ({ i, at: x.at, acked: Object.keys(x.acks).length })), rows,
+    imageData: a.image ? `data:image/${a.image.slice(1)};base64,` + alertMsg(a).image : null });
 });
 app.post('/api/alerts', (req, res) => {
-  const { title = '', text = '', image, target = 'all' } = req.body;
+  const { title = '', text = '', image, target = 'all', recur = 'none' } = req.body;
   if (!String(title).trim()) return res.status(400).json({ error: 'Informe o título' });
   const img = image && /^data:image\/(jpeg|png);base64,(.+)$/.exec(image);
   if (image && !img) return res.status(400).json({ error: 'Imagem deve ser JPG ou PNG' });
   const targets = db.machines.filter(m => target === 'all' || (target.startsWith('ou:') && (m.ou || '') === target.slice(3)) || target === 'm:' + m.id).map(m => m.id);
   if (!targets.length) return res.status(400).json({ error: 'Nenhum computador nesse destino' });
+  let schedule = null;
+  if (recur !== 'none') {
+    const days = recur === 'daily' ? [0, 1, 2, 3, 4, 5, 6] : [].concat(req.body.days || []).map(Number).filter(d => d >= 0 && d <= 6);
+    const times = String(req.body.times || '').split(/[\s,;]+/).filter(Boolean).map(t => /^(\d{1,2})[:h](\d{2})?$/.exec(t))
+      .map(x => x && +x[1] < 24 && +(x[2] || 0) < 60 ? `${x[1].padStart(2, '0')}:${x[2] || '00'}` : null);
+    if (!days.length) return res.status(400).json({ error: 'Escolha ao menos um dia da semana' });
+    if (!times.length || times.includes(null)) return res.status(400).json({ error: 'Horários inválidos: use por exemplo 08:00, 13:30' });
+    const until = /^\d{4}-\d{2}-\d{2}$/.test(req.body.until || '') ? req.body.until : null;
+    schedule = { days: [...new Set(days)].sort(), times: [...new Set(times)].sort(), until };
+  }
   const a = { id: id(), title: String(title).trim().slice(0, 120), text: String(text).slice(0, 5000), image: img ? (img[1] === 'png' ? '.png' : '.jpg') : null,
     minSeconds: Math.min(Math.max(parseInt(req.body.minSeconds) || 0, 0), 600), createdAt: now(), by: adminName(req.adminId),
     targetLabel: target === 'all' ? 'Todos os computadores' : target.startsWith('ou:') ? `Unidade ${target.slice(3) || 'sem unidade'}` : db.machines.find(m => 'm:' + m.id === target)?.alias || db.machines.find(m => 'm:' + m.id === target)?.info?.hostname,
-    targets, acks: {}, seen: {} };
+    targets, schedule, rounds: [] };
   if (img) { fs.mkdirSync(ALERT_DIR, { recursive: true }); fs.writeFileSync(path.join(ALERT_DIR, a.id + a.image), Buffer.from(img[2], 'base64')); }
-  (db.alerts ||= []).push(a);
-  save();
-  targets.forEach(pushAlerts);
+  db.alerts.push(a);
+  if (!schedule || req.body.sendNow) fireAlert(a); else save();
   res.json(alertSummary(a));
 });
-app.delete('/api/alerts/:id', (req, res) => { // cancel: closes it where still open; the report so far is kept
+app.delete('/api/alerts/:id', (req, res) => { // cancel: closes it where still open and stops the schedule; the reports are kept
   const a = find('alerts', req, res); if (!a) return;
   a.canceled = now();
   save();
-  a.targets.forEach(mid => send(agents.get(mid), { type: 'alert_cancel', id: a.id }));
+  a.targets.forEach(mid => { send(agents.get(mid), { type: 'alert_cancel', id: a.id }); pushAgentState(mid); });
   res.json({ ok: true });
 });
 function alertEvent(m, msg) {
-  const a = (db.alerts || []).find(x => x.id === msg.id);
+  const a = db.alerts.find(x => x.id === msg.id);
   if (!a || !a.targets.includes(m.id)) return;
-  a.seen[m.id] ||= now();
-  if (msg.type === 'alert_ack' && !a.acks[m.id]) a.acks[m.id] = { at: now(), winUser: String(msg.winUser || '').slice(0, 80), seconds: Number(msg.seconds) || 0 };
+  if (msg.type === 'alert_view') return send(agents.get(m.id), alertMsg(a, true)); // user reopens it from the app's history
+  const r = a.rounds[msg.round ?? a.rounds.length - 1] || lastRound(a); // older agents don't send the round
+  if (!r) return;
+  if (msg.type === 'alert_error') r.errors[m.id] = String(msg.error || '').slice(0, 300);
+  else r.seen[m.id] ||= now();
+  if (msg.type === 'alert_ack' && !r.acks[m.id]) { r.acks[m.id] = { at: now(), winUser: String(msg.winUser || '').slice(0, 80), seconds: Number(msg.seconds) || 0 }; pushAgentState(m.id); }
   save();
   notifyAdmins();
 }
@@ -553,6 +613,8 @@ function fromAgent(ws, msg) {
       winResult(m, msg);
       break;
     case 'alert_seen':
+    case 'alert_view':
+    case 'alert_error':
     case 'alert_ack':
       alertEvent(m, msg);
       break;

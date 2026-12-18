@@ -160,7 +160,7 @@ NEON = "#1479b8"  # focused window border
 OK, BAD, WARN = "#22c55e", "#ef4444", "#f59e0b"
 FONT = "Segoe UI"
 # nav icons: Segoe MDL2 Assets glyphs on Windows, plain symbols elsewhere
-ICONS = {"home": ("", "⌂"), "chat": ("", "✉"), "ticket": ("", "☰"), "pc": ("", "▭"), "out": ("", "⏻"),
+ICONS = {"home": ("", "⌂"), "chat": ("", "✉"), "ticket": ("", "☰"), "pc": ("", "▭"), "out": ("", "⏻"), "bell": ("\ue7ed", "⚑"),
          "min": ("", "—"), "max": ("", "□"), "restore": ("", "❐"), "close": ("", "✕")}
 
 

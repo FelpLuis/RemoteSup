@@ -176,6 +176,8 @@ def on_message(m):
             return do_input(m)
         if t == "winusers":  # Windows accounts can take seconds: never hold up the link thread
             return threading.Thread(target=winusers_job, args=(m,), daemon=True).start()
+        if t == "alert" and not m.get("review"):  # receipt right away, from the link thread: the report shows it as delivered
+            link.send({"type": "alert_seen", "id": m.get("id"), "round": m.get("round")})
         if t == "frame_ack":
             return streamer.ack.set()
         if t == "session_start":
@@ -207,45 +209,59 @@ def win_user():
 
 
 class AlertWin:
-    """Full-screen notice: can't be closed or covered; "Estou ciente" unlocks after minSeconds and a ticked box."""
+    """Full-screen 16:9 notice. Forced mode can't be closed or covered: "Confirmar ciência" unlocks after minSeconds
+    and a ticked box. Review mode (reopened from the Alertas page) just has a close button."""
 
-    def __init__(self, root, m, done):
-        self.m, self.done, self.left, self.shown = m, done, int(m.get("minSeconds") or 0), time.time()
+    def __init__(self, root, m, done=None):
+        self.m, self.done, self.left, self.shown, self.review = m, done, int(m.get("minSeconds") or 0), time.time(), bool(m.get("review"))
         w = self.win = tk.Toplevel(root)
         w.title(m["title"])
-        w.configure(bg=SIDE)
-        w.attributes("-topmost", True)
+        w.configure(bg="#05041a")
         sw, sh = w.winfo_screenwidth(), w.winfo_screenheight()
         w.geometry(f"{sw}x{sh}+0+0")
         w.attributes("-fullscreen", True)
-        w.protocol("WM_DELETE_WINDOW", lambda: None)  # Alt+F4 does nothing: the only way out is to acknowledge
-        card = tk.Frame(w, bg=CARD, padx=px(32), pady=px(26))
-        card.place(relx=.5, rely=.5, anchor="center", width=min(sw - px(40), px(900)))
-        tk.Label(card, text="⚠  COMUNICADO", bg=CARD, fg=BAD, font=(FONT, 10, "bold")).pack(anchor="w")
-        tk.Label(card, text=m["title"], bg=CARD, fg=TXT, font=(FONT, 20, "bold"), wraplength=px(830), justify="left").pack(anchor="w", pady=(4, 2))
-        tk.Label(card, text=f"Enviado por {m.get('by', 'Suporte')}", bg=CARD, fg=MUTED, font=(FONT, 9)).pack(anchor="w", pady=(0, 12))
+        w.attributes("-topmost", True)
+        w.protocol("WM_DELETE_WINDOW", self.close if self.review else lambda: None)  # forced: Alt+F4 does nothing
+        if self.review:
+            w.bind("<Escape>", lambda e: self.close())
+        self.photo = None
         if m.get("image"):
             try:
-                im = Image.open(io.BytesIO(base64.b64decode(m["image"])))
-                im.thumbnail((min(sw - px(100), px(836)), int(sh * .45)))
-                self.photo = ImageTk.PhotoImage(im)
-                tk.Label(card, image=self.photo, bg=CARD).pack(pady=(0, 12))
+                im = Image.open(io.BytesIO(base64.b64decode(m["image"]))).convert("RGB")
+                k = min(sw / im.width, sh / im.height)  # whole image on screen; a 16:9 image fills a 16:9 screen edge to edge
+                self.photo = ImageTk.PhotoImage(im.resize((max(1, int(im.width * k)), max(1, int(im.height * k))), Image.LANCZOS))
+                tk.Label(w, image=self.photo, bg="#05041a", bd=0).place(relx=.5, rely=.5, anchor="center")
             except Exception as e:
                 print("imagem do alerta:", e)
+        if self.photo:  # compact panel in the corner so the image keeps the screen
+            box = tk.Frame(w, bg=CARD, padx=px(20), pady=px(16), highlightthickness=1, highlightbackground=LILAC)
+            box.place(relx=1, rely=1, x=-px(24), y=-px(24), anchor="se", width=min(px(420), sw - px(48)))
+            wrap, tsize, body = px(380), 14, 10
+        else:  # text only: the whole screen is the slide
+            box = tk.Frame(w, bg="#05041a")
+            box.place(relx=.5, rely=.5, anchor="center", width=min(px(1100), sw - px(80)))
+            wrap, tsize, body = min(px(1100), sw - px(80)), 30, 15
+        bg = box["bg"]
+        tk.Label(box, text="⚠  COMUNICADO" + ("  ·  já confirmado" if self.review and m.get("ackedAt") else ""), bg=bg, fg=BAD if not self.review else MUTED,
+                 font=(FONT, 9, "bold")).pack(anchor="w")
+        tk.Label(box, text=m["title"], bg=bg, fg=TXT, font=(FONT, tsize, "bold"), wraplength=wrap, justify="left").pack(anchor="w", pady=(4, 2))
+        tk.Label(box, text=f"Enviado por {m.get('by', 'Suporte')} · {when(m.get('at'))}", bg=bg, fg=MUTED, font=(FONT, 9)).pack(anchor="w", pady=(0, 10))
         if m.get("text"):
-            lines = min(max(m["text"].count("\n") + len(m["text"]) // 90 + 1, 2), 12)
-            t = tk.Text(card, height=lines, wrap="word", font=(FONT, 11), bg=CARD, fg=TXT, relief="flat", highlightthickness=0, cursor="arrow")
+            lines = min(max(m["text"].count("\n") + len(m["text"]) * body // (wrap // 7 * 10) + 1, 1), 8 if self.photo else 14)
+            t = tk.Text(box, height=lines, wrap="word", font=(FONT, body), bg=bg, fg=TXT, relief="flat", highlightthickness=0, cursor="arrow")
             t.insert("1.0", m["text"])
             t.config(state="disabled")
-            t.pack(fill="x", pady=(0, 14))
-        self.ok_var = tk.BooleanVar()
-        tk.Checkbutton(card, text="Li e estou ciente deste comunicado", variable=self.ok_var, command=self.refresh, bg=CARD, fg=TXT,
-                       activebackground=CARD, selectcolor=CARD, font=(FONT, 10)).pack(anchor="w")
-        self.btn = tk.Button(card, text="", command=self.confirm, state="disabled", bg=LILAC, fg="white", disabledforeground="#e8e4ff",
+            t.pack(fill="x", pady=(0, 12))
+        self.ok_var = tk.BooleanVar(value=self.review)
+        if not self.review:
+            tk.Checkbutton(box, text="Li e estou ciente deste comunicado", variable=self.ok_var, command=self.refresh, bg=bg, fg=TXT,
+                           activebackground=bg, activeforeground=TXT, selectcolor=bg, font=(FONT, 10)).pack(anchor="w")
+        self.btn = tk.Button(box, text="Fechar" if self.review else "", command=self.confirm, bg=LILAC, fg="white", disabledforeground="#e8e4ff",
                              activebackground=SIDE, activeforeground="white", relief="flat", font=(FONT, 11, "bold"), padx=px(18), pady=px(8), cursor="hand2")
-        self.btn.pack(anchor="e", pady=(12, 0))
-        self.countdown()
-        self.keep_on_top()
+        self.btn.pack(anchor="e", pady=(10, 0))
+        if not self.review:
+            self.countdown()
+            self.keep_on_top()
 
     def countdown(self):
         self.refresh()
@@ -265,9 +281,14 @@ class AlertWin:
             self.win.attributes("-topmost", True)
             self.win.after(1500, self.keep_on_top)
 
+    def close(self):
+        self.win.destroy()
+
     def confirm(self):
+        if self.review:
+            return self.close()
         if self.left <= 0 and self.ok_var.get():
-            self.done(self.m["id"], int(time.time() - self.shown))
+            self.done(self.m, int(time.time() - self.shown))
             self.win.destroy()
 
 
@@ -297,7 +318,7 @@ def auto_update():
 
 def hello():
     return {"type": "hello", "role": "agent", "token": state.get("token"), "enrollKey": CFG.get("enrollKey"), "info": machine_info(),
-            "features": ["winusers"]}  # the server refuses Diretório commands to agents without it
+            "features": ["winusers", "alerts"]}  # the server tells the panel which agents are too old for these
 
 
 # ---------------- UI ----------------
@@ -306,7 +327,7 @@ class App:
 
     def __init__(self, root):
         self.root, self.tickets, self.sel, self._last = root, [], None, []
-        self.alert_q, self.alert_open, self.acked = [], None, {}  # acked: id -> ack message, resent if the server re-sends
+        self.alert_q, self.alert_open, self.acked, self.alert_list = [], None, {}, []  # acked: (id, round) -> ack, resent if the server re-sends
         root.title("UpDown Suporte")
         root.geometry(f"{px(900)}x{px(620)}")
         root.minsize(px(520), px(480))
@@ -389,6 +410,16 @@ class App:
         self.t_in.master.pack(side="bottom")  # the reply box never gets squeezed out
         self.tview = ChatView(self.t_detail, "Nenhuma mensagem neste chamado ainda.")
         self.tview.pack(fill="both", expand=True)
+        # --- Alertas: every notice this PC received, to read again ---
+        al, _ = sh.page("alerts", "Alertas", "bell", "Comunicados que você recebeu. Clique para ver de novo.")
+        lst = card(al, fill="both", expand=True)
+        self.alist = ttk.Treeview(lst, columns=("d", "t", "s"), show="headings", height=4, selectmode="browse")
+        for c, t, w, st in (("d", "Data", 130, False), ("t", "Comunicado", 300, True), ("s", "Situação", 170, False)):
+            self.alist.heading(c, text=t, anchor="w")
+            self.alist.column(c, width=w, minwidth=60, stretch=st, anchor="w")
+        self.alist.pack(fill="both", expand=True)
+        self.alist.bind("<ButtonRelease-1>", lambda e: self.view_alert(self.alist.identify_row(e.y)))
+        self.alist.bind("<Return>", lambda e: self.view_alert(self.alist.focus()))
         sh.select("home")
 
         root.after(50, self.pump)
@@ -433,7 +464,10 @@ class App:
 
     def pump(self):
         while not ui.empty():
-            self.handle(ui.get())
+            try:
+                self.handle(ui.get())
+            except Exception as e:  # one bad message must not stop the UI loop for good
+                print("ui:", e)
         self.root.after(50, self.pump)
 
     def chat_line(self, c):
@@ -467,6 +501,7 @@ class App:
                 self.shell.select("home")
             self.tickets = m.get("tickets", [])
             self.render_tickets()
+            self.render_alerts(m.get("alerts", []))
         elif t == "chat":
             self.chat_line(m)
             if m.get("side") == "admin":
@@ -486,26 +521,52 @@ class App:
             messagebox.showinfo("UpDown Suporte", f"{m.get('from')} enviou um arquivo para você:\n\n{m['path']}")
 
     def show_alert(self, m):
-        if m["id"] in self.acked:  # confirmed while the link was down: the server never got it
-            return link.send(self.acked[m["id"]])
-        if any(x["id"] == m["id"] for x in self.alert_q) or (self.alert_open and self.alert_open.m["id"] == m["id"]):
-            return  # the server re-sends pending alerts on every reconnect
-        self.alert_q.append(m)
+        if m.get("review"):  # reopened from the Alertas page; a forced alert keeps the screen
+            if not (self.alert_open and self.alert_open.win.winfo_exists()):
+                m["ackedAt"] = next((a.get("ackedAt") for a in self.alert_list if a["id"] == m["id"]), None)
+                self.alert_open = AlertWin(self.root, m)
+            return
+        key = (m["id"], m.get("round"))
+        if key in self.acked:  # confirmed while the link was down: the server never got it
+            return link.send(self.acked[key])
+        if self.alert_open and self.alert_open.m["id"] == m["id"] and not self.alert_open.review:
+            self.alert_open.m["round"] = m.get("round")  # a newer firing of the open alert: one confirmation covers it
+            return
+        self.alert_q = [x for x in self.alert_q if x["id"] != m["id"]] + [m]  # also: the server re-sends on every reconnect
         self.next_alert()
 
     def next_alert(self):
         if self.alert_open and self.alert_open.win.winfo_exists():
-            return  # one at a time
+            if not self.alert_open.review:
+                return  # one at a time
+            self.alert_open.close()
         self.alert_open = None
         if self.alert_q:
             m = self.alert_q.pop(0)
-            self.alert_open = AlertWin(self.root, m, self.alert_done)
-            link.send({"type": "alert_seen", "id": m["id"]})
+            try:
+                self.alert_open = AlertWin(self.root, m, self.alert_done)
+            except Exception as e:  # tell the panel instead of failing silently
+                link.send({"type": "alert_error", "id": m["id"], "error": str(e)})
+                self.root.after(50, self.next_alert)
 
-    def alert_done(self, aid, seconds):
-        self.acked[aid] = {"type": "alert_ack", "id": aid, "winUser": win_user(), "seconds": seconds}
-        link.send(self.acked[aid])
+    def alert_done(self, m, seconds):
+        key = (m["id"], m.get("round"))
+        self.acked[key] = {"type": "alert_ack", "id": m["id"], "round": m.get("round"), "winUser": win_user(), "seconds": seconds}
+        link.send(self.acked[key])
         self.root.after(50, self.next_alert)
+
+    def render_alerts(self, alerts):
+        if self.alert_list and {a["id"] for a in alerts} - {a["id"] for a in self.alert_list}:
+            self.alert("alerts")
+        self.alert_list = alerts
+        self.alist.delete(*self.alist.get_children())
+        for a in alerts:
+            self.alist.insert("", "end", iid=a["id"], values=(when(a["at"]), a["title"], f"Ciente · {when(a['ackedAt'])}" if a.get("ackedAt") else "Pendente"))
+        stripe(self.alist)
+
+    def view_alert(self, aid):
+        if aid and not link.send({"type": "alert_view", "id": aid}):
+            messagebox.showinfo("UpDown Suporte", "Sem conexão com o servidor agora. Tente de novo em instantes.")
 
     def set_session(self, admin):
         if admin:
