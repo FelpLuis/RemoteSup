@@ -176,6 +176,8 @@ def on_message(m):
             return do_input(m)
         if t == "winusers":  # Windows accounts can take seconds: never hold up the link thread
             return threading.Thread(target=winusers_job, args=(m,), daemon=True).start()
+        if t == "alert":  # receipt right away, from the link thread: the report shows it as delivered
+            link.send({"type": "alert_seen", "id": m.get("id")})
         if t == "frame_ack":
             return streamer.ack.set()
         if t == "session_start":
@@ -297,7 +299,7 @@ def auto_update():
 
 def hello():
     return {"type": "hello", "role": "agent", "token": state.get("token"), "enrollKey": CFG.get("enrollKey"), "info": machine_info(),
-            "features": ["winusers"]}  # the server refuses Diretório commands to agents without it
+            "features": ["winusers", "alerts"]}  # the server tells the panel which agents are too old for these
 
 
 # ---------------- UI ----------------
@@ -433,7 +435,10 @@ class App:
 
     def pump(self):
         while not ui.empty():
-            self.handle(ui.get())
+            try:
+                self.handle(ui.get())
+            except Exception as e:  # one bad message must not stop the UI loop for good
+                print("ui:", e)
         self.root.after(50, self.pump)
 
     def chat_line(self, c):
@@ -499,8 +504,11 @@ class App:
         self.alert_open = None
         if self.alert_q:
             m = self.alert_q.pop(0)
-            self.alert_open = AlertWin(self.root, m, self.alert_done)
-            link.send({"type": "alert_seen", "id": m["id"]})
+            try:
+                self.alert_open = AlertWin(self.root, m, self.alert_done)
+            except Exception as e:  # tell the panel instead of failing silently
+                link.send({"type": "alert_error", "id": m["id"], "error": str(e)})
+                self.root.after(50, self.next_alert)
 
     def alert_done(self, aid, seconds):
         self.acked[aid] = {"type": "alert_ack", "id": aid, "winUser": win_user(), "seconds": seconds}

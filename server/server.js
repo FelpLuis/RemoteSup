@@ -280,14 +280,14 @@ const alertMsg = a => ({ type: 'alert', id: a.id, title: a.title, text: a.text, 
 function pushAlerts(mid) { // on every agent login: what it still has to show (also covers machines that were offline)
   for (const a of db.alerts || []) if (!a.canceled && a.targets.includes(mid) && !a.acks[mid]) send(agents.get(mid), alertMsg(a));
 }
-const alertSummary = ({ targets, acks, seen, ...a }) => ({ ...a, total: targets.length, acked: Object.keys(acks).length, seen: Object.keys(seen).length });
+const alertSummary = ({ targets, acks, seen, errors, ...a }) => ({ ...a, total: targets.length, acked: Object.keys(acks).length, seen: Object.keys(seen).length });
 app.get('/api/alerts', (req, res) => res.json((db.alerts || []).slice().reverse().map(alertSummary)));
 app.get('/api/alerts/:id', (req, res) => {
   const a = find('alerts', req, res); if (!a) return;
   const rows = a.targets.map(mid => {
     const m = db.machines.find(x => x.id === mid);
     return { machineId: mid, machine: m ? m.alias || m.info?.hostname || mid : '(removida)', ou: m?.ou || '', user: db.users.find(u => u.id === m?.userId)?.name || '',
-      online: agents.has(mid), seenAt: a.seen[mid] || null, ack: a.acks[mid] || null };
+      online: agents.has(mid), outdated: !!m && !m.features?.includes('alerts'), error: a.errors?.[mid] || null, seenAt: a.seen[mid] || null, ack: a.acks[mid] || null };
   });
   res.json({ ...alertSummary(a), rows, imageData: a.image ? `data:image/${a.image.slice(1)};base64,` + alertMsg(a).image : null });
 });
@@ -318,7 +318,8 @@ app.delete('/api/alerts/:id', (req, res) => { // cancel: closes it where still o
 function alertEvent(m, msg) {
   const a = (db.alerts || []).find(x => x.id === msg.id);
   if (!a || !a.targets.includes(m.id)) return;
-  a.seen[m.id] ||= now();
+  if (msg.type === 'alert_error') (a.errors ||= {})[m.id] = String(msg.error || '').slice(0, 300);
+  else a.seen[m.id] ||= now();
   if (msg.type === 'alert_ack' && !a.acks[m.id]) a.acks[m.id] = { at: now(), winUser: String(msg.winUser || '').slice(0, 80), seconds: Number(msg.seconds) || 0 };
   save();
   notifyAdmins();
@@ -553,6 +554,7 @@ function fromAgent(ws, msg) {
       winResult(m, msg);
       break;
     case 'alert_seen':
+    case 'alert_error':
     case 'alert_ack':
       alertEvent(m, msg);
       break;

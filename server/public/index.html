@@ -530,16 +530,19 @@ const views = {
       ${(data.alerts || []).map(a => `<tr style="cursor:pointer" onclick="openAlert('${a.id}')"><td><b>${esc(a.title)}</b>${a.canceled ? ' <span class="pill">Cancelado</span>' : ''}<div class="mut">${esc(a.text.slice(0, 90))}</div></td>
         <td class="hide-sm">${esc(a.targetLabel || '')}</td><td><b>${a.acked}</b> de ${a.total}<div class="bar"><i style="width:${pctOf(a)}%;background:var(--ok)"></i></div></td><td class="hide-sm">${fmt(a.createdAt)}<div class="mut">${esc(a.by)}</div></td></tr>`).join('')
         || `<tr><td colspan="4"><div class="empty">${I('bell')}<div>Nenhum alerta enviado</div><div class="mut">Mande um comunicado que aparece na tela inteira dos computadores e só fecha quando o usuário confirmar a ciência.</div></div></td></tr>`}</tbody></table></div>`;
-    const a = alertRep, rows = a.rows, waiting = rows.filter(r => r.seenAt && !r.ack).length, notYet = rows.filter(r => !r.seenAt).length;
+    const a = alertRep, rows = a.rows, outdated = rows.filter(r => r.outdated && !r.seenAt).length, waiting = rows.filter(r => r.seenAt && !r.ack).length, notYet = rows.filter(r => !r.seenAt).length;
     const st = r => r.ack ? `<span class="pill ok">Ciente</span><div class="mut">${[fmt(r.ack.at), esc(r.ack.winUser || ''), r.ack.seconds ? `leu por ${r.ack.seconds}s` : ''].filter(Boolean).join(' · ')}</div>`
-      : r.seenAt ? `<span class="pill em_atendimento">Na tela, aguardando</span><div class="mut">desde ${fmt(r.seenAt)}</div>`
-      : `<span class="pill">Não entregue</span><div class="mut">${r.online ? 'online' : 'offline — aparece quando ligar'}</div>`;
+      : r.error ? `<span class="pill bad">Erro ao abrir</span><div class="mut">${esc(r.error)}</div>`
+      : r.seenAt ? `<span class="pill em_atendimento">Recebido, aguardando ciência</span><div class="mut">desde ${fmt(r.seenAt)}</div>`
+      : r.outdated ? `<span class="pill bad">Agente desatualizado</span><div class="mut">publique o agente novo em Implantação: ao atualizar, recebe na hora</div>`
+      : `<span class="pill">Não entregue</span><div class="mut">${r.online ? 'online' : 'offline — recebe assim que ligar'}</div>`;
     return `<div class="stack"><div class="card"><div class="hd"><div style="flex:1;min-width:0"><h3>${esc(a.title)}</h3><div class="mut">${esc(a.targetLabel || '')} · ${fmt(a.createdAt)} por ${esc(a.by)}${a.minSeconds ? ` · leitura mínima ${a.minSeconds}s` : ''}${a.canceled ? ' · <b>cancelado</b>' : ''}</div></div></div>
       <div class="bd">${a.imageData ? `<img src="${a.imageData}" style="max-width:100%;max-height:260px;border-radius:10px;display:block;margin-bottom:12px">` : ''}<div style="white-space:pre-wrap">${esc(a.text)}</div>
         <div class="kpis" style="grid-template-columns:repeat(3,1fr);margin:16px 0 0">
           <div><div style="font-size:24px;font-weight:800;color:var(--ok)">${a.acked}<span class="mut" style="font-size:14px"> / ${a.total}</span></div><div class="mut">confirmaram ciência</div></div>
-          <div><div style="font-size:24px;font-weight:800">${waiting}</div><div class="mut">na tela, aguardando</div></div>
-          <div><div style="font-size:24px;font-weight:800">${notYet}</div><div class="mut">ainda não entregue</div></div></div></div></div>
+          <div><div style="font-size:24px;font-weight:800">${waiting}</div><div class="mut">recebido, aguardando ciência</div></div>
+          <div><div style="font-size:24px;font-weight:800">${notYet}</div><div class="mut">ainda não entregue</div></div></div>
+        ${outdated ? `<div class="pill bad" style="margin-top:14px;white-space:normal;padding:8px 12px">${outdated} computador(es) com o agente antigo, que não sabe exibir alertas. Publique o agente novo em Implantação: eles se atualizam sozinhos e recebem este alerta na hora.</div>` : ''}</div></div>
       <div class="card" style="overflow:auto"><table><thead><tr><th>Computador</th><th class="hide-sm">Usuário vinculado</th><th>Situação</th></tr></thead><tbody>
         ${rows.map(r => `<tr><td><b>${esc(r.machine)}</b><div class="mut">${esc(r.ou || 'Sem unidade')}</div></td><td class="hide-sm">${esc(r.user || '—')}</td><td>${st(r)}</td></tr>`).join('')}</tbody></table></div></div>`;
   },
@@ -709,7 +712,7 @@ async function cancelAlert(aid) {
 function alertCsv() {
   const a = alertRep, q = s => `"${String(s ?? '').replace(/"/g, '""')}"`;
   const lines = [['Computador', 'Unidade', 'Usuário vinculado', 'Situação', 'Confirmado em', 'Conta do Windows', 'Segundos na tela'].map(q).join(';'),
-    ...a.rows.map(r => [r.machine, r.ou, r.user, r.ack ? 'Ciente' : r.seenAt ? 'Na tela, aguardando' : 'Não entregue', r.ack ? fmt(r.ack.at) : '', r.ack?.winUser, r.ack?.seconds].map(q).join(';'))];
+    ...a.rows.map(r => [r.machine, r.ou, r.user, r.ack ? 'Ciente' : r.seenAt ? 'Recebido, aguardando ciência' : 'Não entregue', r.ack ? fmt(r.ack.at) : '', r.ack?.winUser, r.ack?.seconds].map(q).join(';'))];
   const link = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv' })), download: `alerta-${a.title.slice(0, 40)}.csv` });
   link.click();
 }
