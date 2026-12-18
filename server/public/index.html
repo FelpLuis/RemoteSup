@@ -146,11 +146,17 @@
   .kv { display:grid; grid-template-columns:130px 1fr; gap:8px 12px; padding:16px 20px; font-size:13px; }
   .kv dt { color:var(--mut); } .kv dd { margin:0; word-break:break-word; }
   .sec { padding:4px 20px 0; font-size:11px; font-weight:700; letter-spacing:.6px; text-transform:uppercase; color:var(--mut); }
-  .modal { position:fixed; left:50%; top:14vh; transform:translateX(-50%); width:min(440px, 92vw); background:#fff; border-radius:16px; z-index:31; box-shadow:0 24px 60px rgba(14,9,50,.3); animation:pop .15s ease-out; }
+  .modal { position:fixed; left:50%; top:10vh; max-height:calc(90vh - 16px); overflow-y:auto; transform:translateX(-50%); width:min(440px, 92vw); background:#fff; border-radius:16px; z-index:31; box-shadow:0 24px 60px rgba(14,9,50,.3); animation:pop .15s ease-out; }
   .modal h3 { margin:0; padding:20px 22px 4px; font-size:17px; }
   .modal p { margin:0; padding:4px 22px 0; color:var(--mut); }
   .modal form { padding:14px 22px 20px; display:flex; flex-direction:column; gap:12px; }
   .modal label { display:flex; flex-direction:column; gap:5px; font-size:13px; font-weight:600; }
+  .modal .lbl { display:flex; flex-direction:column; gap:6px; font-size:13px; font-weight:600; }
+  .modal.wide { width:min(640px, 94vw); top:16px; max-height:calc(100vh - 32px); }
+  .modal.wide form { display:grid; grid-template-columns:1fr 1fr; column-gap:14px; }
+  .modal.wide form > * { grid-column:1 / -1; } .modal.wide form > .half { grid-column:auto; }
+  @media (max-width:560px) { .modal.wide form > .half { grid-column:1 / -1; } }
+  .tlist { display:flex; flex-wrap:wrap; gap:6px; align-items:center; } .tlist input { width:auto; }
   .modal label.chip { flex-direction:row; align-items:center; gap:6px; }
   .modal .ft { display:flex; justify-content:flex-end; gap:8px; margin-top:6px; }
   .scrim.m { z-index:30; }
@@ -253,11 +259,11 @@ function toast(text, kind = 'ok') {
   setTimeout(() => el.remove(), 3800);
 }
 // modal form: fields [{name,label,value,type,options,required}] -> Promise<values|null>
-function modal({ title, text = '', fields = [], ok = 'Salvar', danger = false }) {
+function modal({ title, text = '', fields = [], ok = 'Salvar', danger = false, wide = false }) {
   return new Promise(resolve => {
     const close = v => { $('#dlg').innerHTML = ''; resolve(v); };
-    $('#dlg').innerHTML = `<div class="modal" role="dialog" aria-modal="true"><h3>${esc(title)}</h3>${text ? `<p>${text}</p>` : ''}
-      <form>${fields.map(f => `<label ${f.cls ? `class="${f.cls}"` : ''}>${esc(f.label)}${f.type === 'checks'
+    $('#dlg').innerHTML = `<div class="modal${wide ? ' wide' : ''}" role="dialog" aria-modal="true"><h3>${esc(title)}</h3>${text ? `<p>${text}</p>` : ''}
+      <form>${fields.map(f => f.type === 'html' ? `<div class="lbl ${f.cls || ''}">${esc(f.label)}${f.html}</div>` : `<label ${f.cls ? `class="${f.cls}"` : ''}>${esc(f.label)}${f.type === 'checks'
         ? `<div class="chips" style="margin-top:6px">${f.options.map(([v, l]) => `<label class="chip" style="font-weight:500"><input type="checkbox" name="${f.name}" value="${esc(v)}" ${(f.value || []).includes(v) ? 'checked' : ''}>${esc(l)}</label>`).join('')}</div>`
         : f.options
         ? `<select name="${f.name}">${f.options.map(([v, l]) => `<option value="${esc(v)}" ${v === f.value ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`
@@ -270,7 +276,7 @@ function modal({ title, text = '', fields = [], ok = 'Salvar', danger = false })
     form.onsubmit = e => {
       e.preventDefault();
       const fd = new FormData(form), v = Object.fromEntries(fd);
-      fields.filter(f => f.type === 'checks').forEach(f => v[f.name] = fd.getAll(f.name)); // several values under one name
+      fields.filter(f => f.type === 'checks' || f.multi).forEach(f => v[f.name] = fd.getAll(f.name)); // several values under one name
       close(v);
     };
     $('#dlg [data-x]').onclick = $('#dlg .scrim').onclick = () => close(null);
@@ -695,7 +701,7 @@ async function bulkOu() {
 let alertRep = null; // open report: GET /alerts/:id
 async function openAlert(aid, round) { alertRep = await api(`/alerts/${aid}${round != null ? '?round=' + round : ''}`); render(); }
 const DOW = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
-const schedText = s => `${s.days.length === 7 ? 'Todos os dias' : [1, 2, 3, 4, 5, 6, 0].filter(d => s.days.includes(d)).map(d => DOW[d]).join(', ')} às ${s.times.join(', ')}${s.until ? ` até ${s.until.split('-').reverse().join('/')}` : ''}`;
+const schedText = s => `${s.days.length === 7 ? 'Todos os dias' : [1, 2, 3, 4, 5, 6, 0].filter(d => s.days.includes(d)).map(d => DOW[d]).join(', ')} ${s.times.length > 4 ? `das ${s.times[0]} às ${s.times.at(-1)} (${s.times.length} horários)` : 'às ' + s.times.join(', ')}${s.until ? ` até ${s.until.split('-').reverse().join('/')}` : ''}`;
 const nextText = n => n ? `${n.slice(8, 10)}/${n.slice(5, 7)} às ${n.slice(11)}` : '';
 const shrinkImage = file => new Promise((ok, bad) => { // 1920x1080 JPEG: fills the users' 16:9 screens, small download
   const img = new Image(), url = URL.createObjectURL(file);
@@ -710,20 +716,35 @@ const shrinkImage = file => new Promise((ok, bad) => { // 1920x1080 JPEG: fills 
 });
 async function newAlert() {
   const ous = [...new Set(data.machines.map(m => m.ou || ''))].sort();
-  const pv = modal({ title: 'Novo alerta', text: 'Aparece em tela cheia nos computadores e só fecha quando o usuário confirmar que está ciente. Computadores desligados recebem quando ligarem.', ok: 'Enviar alerta', fields: [
+  const tIn = t => `<input type="time" name="times" value="${t}" required>`;
+  const pv = modal({ title: 'Novo alerta', wide: true, text: 'Aparece em tela cheia nos computadores e só fecha quando o usuário confirmar que está ciente. Computadores desligados recebem quando ligarem.', ok: 'Enviar alerta', fields: [
     { name: 'title', label: 'Título', required: true }, { name: 'text', label: 'Mensagem', type: 'textarea' }, { name: 'image', label: 'Imagem (opcional, JPG ou PNG)', type: 'file' },
-    { name: 'target', label: 'Enviar para', value: 'all', options: [['all', `Todos os computadores (${data.machines.length})`], ...ous.map(o => ['ou:' + o, `Unidade: ${o || 'Sem unidade'}`]),
+    { name: 'target', label: 'Enviar para', cls: 'half', value: 'all', options: [['all', `Todos os computadores (${data.machines.length})`], ...ous.map(o => ['ou:' + o, `Unidade: ${o || 'Sem unidade'}`]),
       ...data.machines.slice().sort((a, b) => mName(a).localeCompare(mName(b))).map(m => ['m:' + m.id, `Computador: ${mName(m)}`])] },
-    { name: 'minSeconds', label: 'Tempo mínimo de leitura antes de liberar o botão', value: '10', options: [['0', 'Sem mínimo'], ['10', '10 segundos'], ['30', '30 segundos'], ['60', '1 minuto'], ['120', '2 minutos']] },
-    { name: 'recur', label: 'Repetir', value: 'none', options: [['none', 'Não repetir (enviar uma vez agora)'], ['daily', 'Todos os dias'], ['weekly', 'Em dias da semana escolhidos']] },
-    { name: 'days', label: 'Dias', type: 'checks', cls: 'rec wk', value: ['1', '2', '3', '4', '5'], options: [['1', 'Seg'], ['2', 'Ter'], ['3', 'Qua'], ['4', 'Qui'], ['5', 'Sex'], ['6', 'Sáb'], ['0', 'Dom']] },
-    { name: 'times', label: 'Horários (separe por vírgula)', cls: 'rec', value: '08:00' },
-    { name: 'until', label: 'Repetir até (opcional)', type: 'date', cls: 'rec' },
+    { name: 'minSeconds', label: 'Tempo mínimo de leitura', cls: 'half', value: '10', options: [['0', 'Sem mínimo'], ['10', '10 segundos'], ['30', '30 segundos'], ['60', '1 minuto'], ['120', '2 minutos']] },
+    { name: 'recur', label: 'Repetir', cls: 'half', value: 'none', options: [['none', 'Não repetir (enviar uma vez agora)'], ['daily', 'Todos os dias'], ['weekly', 'Em dias da semana escolhidos']] },
+    { name: 'until', label: 'Repetir até (opcional)', type: 'date', cls: 'rec half' },
+    { name: 'days', label: 'Dias da semana', type: 'checks', cls: 'rec wk', value: ['1', '2', '3', '4', '5'], options: [['1', 'Seg'], ['2', 'Ter'], ['3', 'Qua'], ['4', 'Qui'], ['5', 'Sex'], ['6', 'Sáb'], ['0', 'Dom']] },
+    { name: 'tmode', label: 'Horários', cls: 'rec half', value: 'list', options: [['list', 'Em horários fixos'], ['every', 'Em intervalo (a cada…)']] },
+    { name: 'every', label: 'A cada', cls: 'rec half ev', value: '60', options: [['15', '15 minutos'], ['30', '30 minutos'], ['60', '1 hora'], ['120', '2 horas'], ['180', '3 horas'], ['240', '4 horas']] },
+    { name: 'times', label: 'Disparar às', type: 'html', multi: true, cls: 'rec ls', html: `<div class="tlist">${tIn('08:00')}<button type="button" class="btn sm" data-addt>+ horário</button></div>` },
+    { name: 'from', label: 'Das', type: 'time', value: '08:00', cls: 'rec half ev' },
+    { name: 'to', label: 'Até as', type: 'time', value: '18:00', cls: 'rec half ev' },
     { name: 'sendNow', label: 'Enviar também agora?', cls: 'rec', value: '1', options: [['1', 'Sim, e depois nos horários'], ['', 'Não, só nos horários']] }] });
-  const recur = $('#dlg [name=recur]'), sync = () => document.querySelectorAll('#dlg .rec').forEach(l => l.style.display = recur.value === 'none' || (l.classList.contains('wk') && recur.value !== 'weekly') ? 'none' : '');
-  recur.onchange = sync; sync();
+  const recur = $('#dlg [name=recur]'), tmode = $('#dlg [name=tmode]'), hide = l => recur.value === 'none' || (l.classList.contains('wk') && recur.value !== 'weekly')
+    || (l.classList.contains('ev') && tmode.value !== 'every') || (l.classList.contains('ls') && tmode.value !== 'list');
+  // hidden inputs must not block the submit with "required"
+  const sync = () => document.querySelectorAll('#dlg .rec').forEach(l => { l.style.display = hide(l) ? 'none' : ''; l.querySelectorAll('input').forEach(i => i.disabled = hide(l)); });
+  recur.onchange = tmode.onchange = sync; sync();
+  $('#dlg [data-addt]').onclick = e => { e.target.insertAdjacentHTML('beforebegin', tIn('')); e.target.previousElementSibling.focus(); };
   const v = await pv;
   if (!v) return;
+  if (v.recur !== 'none' && v.tmode === 'every') { // expand the interval into fixed times: the schedule only stores times of day
+    const m = t => +t.slice(0, 2) * 60 + +t.slice(3), from = m(v.from || '00:00'), to = m(v.to || '23:59'), step = +v.every;
+    if (to < from) return toast('No intervalo, "Até as" tem que ser depois de "Das"', 'bad');
+    v.times = []; for (let x = from; x <= to; x += step) v.times.push(`${String(x / 60 | 0).padStart(2, '0')}:${String(x % 60).padStart(2, '0')}`);
+  }
+  v.times = [].concat(v.times || []).join(',');
   let image = null;
   try { if (v.image?.size) image = await shrinkImage(v.image); } catch (e) { return toast(e.message, 'bad'); }
   const a = await api('/alerts', 'POST', { ...v, image });
