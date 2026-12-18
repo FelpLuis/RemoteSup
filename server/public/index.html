@@ -151,6 +151,7 @@
   .modal p { margin:0; padding:4px 22px 0; color:var(--mut); }
   .modal form { padding:14px 22px 20px; display:flex; flex-direction:column; gap:12px; }
   .modal label { display:flex; flex-direction:column; gap:5px; font-size:13px; font-weight:600; }
+  .modal label.chip { flex-direction:row; align-items:center; gap:6px; }
   .modal .ft { display:flex; justify-content:flex-end; gap:8px; margin-top:6px; }
   .scrim.m { z-index:30; }
   #toasts { position:fixed; bottom:20px; right:20px; display:flex; flex-direction:column; gap:8px; z-index:40; }
@@ -256,7 +257,9 @@ function modal({ title, text = '', fields = [], ok = 'Salvar', danger = false })
   return new Promise(resolve => {
     const close = v => { $('#dlg').innerHTML = ''; resolve(v); };
     $('#dlg').innerHTML = `<div class="modal" role="dialog" aria-modal="true"><h3>${esc(title)}</h3>${text ? `<p>${text}</p>` : ''}
-      <form>${fields.map(f => `<label>${esc(f.label)}${f.options
+      <form>${fields.map(f => `<label ${f.cls ? `class="${f.cls}"` : ''}>${esc(f.label)}${f.type === 'checks'
+        ? `<div class="chips" style="margin-top:6px">${f.options.map(([v, l]) => `<label class="chip" style="font-weight:500"><input type="checkbox" name="${f.name}" value="${esc(v)}" ${(f.value || []).includes(v) ? 'checked' : ''}>${esc(l)}</label>`).join('')}</div>`
+        : f.options
         ? `<select name="${f.name}">${f.options.map(([v, l]) => `<option value="${esc(v)}" ${v === f.value ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`
         : f.type === 'file' ? `<input name="${f.name}" type="file" accept="image/png,image/jpeg">`
         : f.type === 'textarea' ? `<textarea name="${f.name}" rows="4" ${f.required ? 'required' : ''}>${esc(f.value)}</textarea>`
@@ -264,7 +267,12 @@ function modal({ title, text = '', fields = [], ok = 'Salvar', danger = false })
       <div class="ft"><button type="button" class="btn" data-x>Cancelar</button><button class="btn ${danger ? 'd' : 'p'}">${esc(ok)}</button></div></form></div>
       <div class="scrim m"></div>`;
     const form = $('#dlg form');
-    form.onsubmit = e => { e.preventDefault(); close(Object.fromEntries(new FormData(form))); };
+    form.onsubmit = e => {
+      e.preventDefault();
+      const fd = new FormData(form), v = Object.fromEntries(fd);
+      fields.filter(f => f.type === 'checks').forEach(f => v[f.name] = fd.getAll(f.name)); // several values under one name
+      close(v);
+    };
     $('#dlg [data-x]').onclick = $('#dlg .scrim').onclick = () => close(null);
     form.onkeydown = e => { if (e.key === 'Escape') close(null); };  // must not return false: that cancels every keystroke
     (form.querySelector('input, select, textarea') || form.querySelector('.btn:last-child')).focus();
@@ -288,7 +296,7 @@ function logout(server = true) {
 }
 async function load() {
   [data.machines, data.users, data.tickets, data.admins, data.updates, data.pending, data.alerts] = await Promise.all(['/machines', '/users', '/tickets', '/admins', '/updates', '/pending-machines', '/alerts'].map(p => api(p)));
-  if (tab === 'alerts' && alertRep) alertRep = await api(`/alerts/${alertRep.id}`);
+  if (tab === 'alerts' && alertRep) alertRep = await api(`/alerts/${alertRep.id}?round=${alertRep.round}`);
   if (drawer) drawerChat = await api(`/machines/${drawer}/chat`);
   render();
 }
@@ -527,8 +535,9 @@ const views = {
   alerts() {
     const pctOf = a => Math.round(a.acked / Math.max(a.total, 1) * 100);
     if (!alertRep) return `<div class="card" style="overflow:auto"><table><thead><tr><th>Alerta</th><th class="hide-sm">Destino</th><th>Ciência</th><th class="hide-sm">Enviado</th></tr></thead><tbody>
-      ${(data.alerts || []).map(a => `<tr style="cursor:pointer" onclick="openAlert('${a.id}')"><td><b>${esc(a.title)}</b>${a.canceled ? ' <span class="pill">Cancelado</span>' : ''}<div class="mut">${esc(a.text.slice(0, 90))}</div></td>
-        <td class="hide-sm">${esc(a.targetLabel || '')}</td><td><b>${a.acked}</b> de ${a.total}<div class="bar"><i style="width:${pctOf(a)}%;background:var(--ok)"></i></div></td><td class="hide-sm">${fmt(a.createdAt)}<div class="mut">${esc(a.by)}</div></td></tr>`).join('')
+      ${(data.alerts || []).map(a => `<tr style="cursor:pointer" onclick="openAlert('${a.id}')"><td><b>${esc(a.title)}</b>${a.canceled ? ' <span class="pill">Cancelado</span>' : a.schedule ? ' <span class="pill info">Recorrente</span>' : ''}<div class="mut">${esc(a.text.slice(0, 90))}</div>
+          ${a.schedule && !a.canceled ? `<div class="mut">${esc(schedText(a.schedule))}${a.next ? ` · próximo ${nextText(a.next)}` : ' · encerrado'}</div>` : ''}</td>
+        <td class="hide-sm">${esc(a.targetLabel || '')}</td><td>${a.rounds ? '' : '<div class="mut">aguardando o 1º disparo</div>'}${a.rounds > 1 ? `<div class="mut">${a.rounds}º disparo</div>` : ''}<b>${a.acked}</b> de ${a.total}<div class="bar"><i style="width:${pctOf(a)}%;background:var(--ok)"></i></div></td><td class="hide-sm">${fmt(a.createdAt)}<div class="mut">${esc(a.by)}</div></td></tr>`).join('')
         || `<tr><td colspan="4"><div class="empty">${I('bell')}<div>Nenhum alerta enviado</div><div class="mut">Mande um comunicado que aparece na tela inteira dos computadores e só fecha quando o usuário confirmar a ciência.</div></div></td></tr>`}</tbody></table></div>`;
     const a = alertRep, rows = a.rows, outdated = rows.filter(r => r.outdated && !r.seenAt).length, waiting = rows.filter(r => r.seenAt && !r.ack).length, notYet = rows.filter(r => !r.seenAt).length;
     const st = r => r.ack ? `<span class="pill ok">Ciente</span><div class="mut">${[fmt(r.ack.at), esc(r.ack.winUser || ''), r.ack.seconds ? `leu por ${r.ack.seconds}s` : ''].filter(Boolean).join(' · ')}</div>`
@@ -536,14 +545,18 @@ const views = {
       : r.seenAt ? `<span class="pill em_atendimento">Recebido, aguardando ciência</span><div class="mut">desde ${fmt(r.seenAt)}</div>`
       : r.outdated ? `<span class="pill bad">Agente desatualizado</span><div class="mut">publique o agente novo em Implantação: ao atualizar, recebe na hora</div>`
       : `<span class="pill">Não entregue</span><div class="mut">${r.online ? 'online' : 'offline — recebe assim que ligar'}</div>`;
-    return `<div class="stack"><div class="card"><div class="hd"><div style="flex:1;min-width:0"><h3>${esc(a.title)}</h3><div class="mut">${esc(a.targetLabel || '')} · ${fmt(a.createdAt)} por ${esc(a.by)}${a.minSeconds ? ` · leitura mínima ${a.minSeconds}s` : ''}${a.canceled ? ' · <b>cancelado</b>' : ''}</div></div></div>
-      <div class="bd">${a.imageData ? `<img src="${a.imageData}" style="max-width:100%;max-height:260px;border-radius:10px;display:block;margin-bottom:12px">` : ''}<div style="white-space:pre-wrap">${esc(a.text)}</div>
+    const rounds = a.roundList.length > 1 ? `<div class="chips" style="margin:0 0 14px;flex-wrap:wrap">${a.roundList.slice().reverse().map(r => `<button class="chip ${r.i === a.round ? 'on' : ''}" onclick="openAlert('${a.id}',${r.i})">${fmt(r.at)}<b>${r.acked}/${a.total}</b></button>`).join('')}</div>` : '';
+    return `<div class="stack"><div class="card"><div class="hd"><div style="flex:1;min-width:0"><h3>${esc(a.title)}</h3><div class="mut">${esc(a.targetLabel || '')} · criado ${fmt(a.createdAt)} por ${esc(a.by)}${a.minSeconds ? ` · leitura mínima ${a.minSeconds}s` : ''}${a.canceled ? ' · <b>cancelado</b>' : ''}</div>
+        ${a.schedule ? `<div class="mut">${I('bell', 'i" style="width:13px;height:13px;vertical-align:-2px')} ${esc(schedText(a.schedule))}${a.canceled ? '' : a.next ? ` · próximo disparo ${nextText(a.next)}` : ' · recorrência encerrada'}</div>` : ''}</div></div>
+      <div class="bd">${rounds}${a.roundList.length > 1 ? `<div class="mut" style="margin:-6px 0 12px">Relatório do disparo de ${fmt(a.lastAt && a.roundList[a.round]?.at)}</div>` : ''}
+        ${a.imageData ? `<img src="${a.imageData}" style="width:100%;max-width:520px;aspect-ratio:16/9;object-fit:contain;background:#05041a;border-radius:10px;display:block;margin-bottom:12px">` : ''}<div style="white-space:pre-wrap">${esc(a.text)}</div>
         <div class="kpis" style="grid-template-columns:repeat(3,1fr);margin:16px 0 0">
           <div><div style="font-size:24px;font-weight:800;color:var(--ok)">${a.acked}<span class="mut" style="font-size:14px"> / ${a.total}</span></div><div class="mut">confirmaram ciência</div></div>
           <div><div style="font-size:24px;font-weight:800">${waiting}</div><div class="mut">recebido, aguardando ciência</div></div>
           <div><div style="font-size:24px;font-weight:800">${notYet}</div><div class="mut">ainda não entregue</div></div></div>
         ${outdated ? `<div class="pill bad" style="margin-top:14px;white-space:normal;padding:8px 12px">${outdated} computador(es) com o agente antigo, que não sabe exibir alertas. Publique o agente novo em Implantação: eles se atualizam sozinhos e recebem este alerta na hora.</div>` : ''}</div></div>
       <div class="card" style="overflow:auto"><table><thead><tr><th>Computador</th><th class="hide-sm">Usuário vinculado</th><th>Situação</th></tr></thead><tbody>
+        ${rows.length ? '' : `<tr><td colspan="3"><div class="empty">Ainda não disparou${a.next ? ` — primeiro disparo ${nextText(a.next)}` : ''}</div></td></tr>`}
         ${rows.map(r => `<tr><td><b>${esc(r.machine)}</b><div class="mut">${esc(r.ou || 'Sem unidade')}</div></td><td class="hide-sm">${esc(r.user || '—')}</td><td>${st(r)}</td></tr>`).join('')}</tbody></table></div></div>`;
   },
 
@@ -680,33 +693,45 @@ async function bulkOu() {
 
 // ---------- alerts ----------
 let alertRep = null; // open report: GET /alerts/:id
-async function openAlert(aid) { alertRep = await api(`/alerts/${aid}`); render(); }
-const shrinkImage = file => new Promise((ok, bad) => { // JPEG, max 1600px: keeps the upload and every machine's download small
+async function openAlert(aid, round) { alertRep = await api(`/alerts/${aid}${round != null ? '?round=' + round : ''}`); render(); }
+const DOW = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+const schedText = s => `${s.days.length === 7 ? 'Todos os dias' : [1, 2, 3, 4, 5, 6, 0].filter(d => s.days.includes(d)).map(d => DOW[d]).join(', ')} às ${s.times.join(', ')}${s.until ? ` até ${s.until.split('-').reverse().join('/')}` : ''}`;
+const nextText = n => n ? `${n.slice(8, 10)}/${n.slice(5, 7)} às ${n.slice(11)}` : '';
+const shrinkImage = file => new Promise((ok, bad) => { // 1920x1080 JPEG: fills the users' 16:9 screens, small download
   const img = new Image(), url = URL.createObjectURL(file);
   img.onload = () => {
-    const k = Math.min(1, 1600 / Math.max(img.width, img.height)), c = document.createElement('canvas');
-    c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
-    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+    const c = Object.assign(document.createElement('canvas'), { width: 1920, height: 1080 }), k = Math.min(1920 / img.width, 1080 / img.height);
+    const w = img.width * k, h = img.height * k, g = c.getContext('2d');
+    g.fillStyle = '#05041a'; g.fillRect(0, 0, 1920, 1080); // other proportions get dark bars instead of being cropped
+    g.drawImage(img, (1920 - w) / 2, (1080 - h) / 2, w, h);
     URL.revokeObjectURL(url); ok(c.toDataURL('image/jpeg', .85));
   };
   img.onerror = () => bad(new Error('Imagem inválida')); img.src = url;
 });
 async function newAlert() {
   const ous = [...new Set(data.machines.map(m => m.ou || ''))].sort();
-  const v = await modal({ title: 'Novo alerta', text: 'Aparece em tela cheia nos computadores e só fecha quando o usuário confirmar que está ciente. Computadores desligados recebem quando ligarem.', ok: 'Enviar alerta', fields: [
+  const pv = modal({ title: 'Novo alerta', text: 'Aparece em tela cheia nos computadores e só fecha quando o usuário confirmar que está ciente. Computadores desligados recebem quando ligarem.', ok: 'Enviar alerta', fields: [
     { name: 'title', label: 'Título', required: true }, { name: 'text', label: 'Mensagem', type: 'textarea' }, { name: 'image', label: 'Imagem (opcional, JPG ou PNG)', type: 'file' },
     { name: 'target', label: 'Enviar para', value: 'all', options: [['all', `Todos os computadores (${data.machines.length})`], ...ous.map(o => ['ou:' + o, `Unidade: ${o || 'Sem unidade'}`]),
       ...data.machines.slice().sort((a, b) => mName(a).localeCompare(mName(b))).map(m => ['m:' + m.id, `Computador: ${mName(m)}`])] },
-    { name: 'minSeconds', label: 'Tempo mínimo de leitura antes de liberar o botão', value: '10', options: [['0', 'Sem mínimo'], ['10', '10 segundos'], ['30', '30 segundos'], ['60', '1 minuto'], ['120', '2 minutos']] }] });
+    { name: 'minSeconds', label: 'Tempo mínimo de leitura antes de liberar o botão', value: '10', options: [['0', 'Sem mínimo'], ['10', '10 segundos'], ['30', '30 segundos'], ['60', '1 minuto'], ['120', '2 minutos']] },
+    { name: 'recur', label: 'Repetir', value: 'none', options: [['none', 'Não repetir (enviar uma vez agora)'], ['daily', 'Todos os dias'], ['weekly', 'Em dias da semana escolhidos']] },
+    { name: 'days', label: 'Dias', type: 'checks', cls: 'rec wk', value: ['1', '2', '3', '4', '5'], options: [['1', 'Seg'], ['2', 'Ter'], ['3', 'Qua'], ['4', 'Qui'], ['5', 'Sex'], ['6', 'Sáb'], ['0', 'Dom']] },
+    { name: 'times', label: 'Horários (separe por vírgula)', cls: 'rec', value: '08:00' },
+    { name: 'until', label: 'Repetir até (opcional)', type: 'date', cls: 'rec' },
+    { name: 'sendNow', label: 'Enviar também agora?', cls: 'rec', value: '1', options: [['1', 'Sim, e depois nos horários'], ['', 'Não, só nos horários']] }] });
+  const recur = $('#dlg [name=recur]'), sync = () => document.querySelectorAll('#dlg .rec').forEach(l => l.style.display = recur.value === 'none' || (l.classList.contains('wk') && recur.value !== 'weekly') ? 'none' : '');
+  recur.onchange = sync; sync();
+  const v = await pv;
   if (!v) return;
   let image = null;
   try { if (v.image?.size) image = await shrinkImage(v.image); } catch (e) { return toast(e.message, 'bad'); }
   const a = await api('/alerts', 'POST', { ...v, image });
-  toast(`Alerta enviado para ${a.total} computador${a.total > 1 ? 'es' : ''}`);
+  toast(a.rounds ? `Alerta enviado para ${a.total} computador${a.total > 1 ? 'es' : ''}` : `Alerta agendado: ${nextText(a.next)}`);
   await load(); openAlert(a.id);
 }
 async function cancelAlert(aid) {
-  if (await ask('Cancelar alerta?', 'Ele some das telas onde ainda está aberto e não é mais entregue. O relatório até aqui fica guardado.', 'Cancelar alerta'))
+  if (await ask('Cancelar alerta?', 'Ele some das telas onde ainda está aberto, não é mais entregue e a recorrência para. Os relatórios ficam guardados.', 'Cancelar alerta'))
     { await api(`/alerts/${aid}`, 'DELETE'); await load(); openAlert(aid); }
 }
 function alertCsv() {
