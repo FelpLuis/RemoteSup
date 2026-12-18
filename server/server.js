@@ -34,7 +34,7 @@ for (const a of APPS) {
 
 // ---------- persistence ----------
 // shortcut: whole DB in one JSON file rewritten on each change; move to SQLite/Postgres past a few hundred machines.
-let db = { admins: [], users: [], machines: [], tickets: [], chats: {}, sessions: {} };
+let db = { admins: [], users: [], machines: [], tickets: [], chats: {}, sessions: {}, alerts: [] };
 if (fs.existsSync(DATA_FILE)) db = { ...db, ...JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')) };
 function save() {
   fs.writeFileSync(DATA_FILE + '.tmp', JSON.stringify({ ...db, tickets: undefined }, null, 1)); // tickets live in SQLite
@@ -135,7 +135,7 @@ function ticketMessage(t, from, text, side) {
 
 // ---------- REST ----------
 const app = express();
-app.use(express.json({ limit: '1mb' }));
+app.use((req, res, next) => express.json({ limit: req.path === '/api/alerts' ? '8mb' : '1mb' })(req, res, next)); // alerts carry an image
 app.use(express.static(path.join(__dirname, 'public')));
 
 app.get('/updates/:app', (req, res) => {
@@ -273,6 +273,56 @@ app.post('/api/pending-machines/:key/approve', (req, res) => {
   notifyAdmins();
   res.json({ ok: true });
 });
+// alerts: full-screen notices the user must read and acknowledge; the acks are the report
+const ALERT_DIR = path.join(path.dirname(DATA_FILE), 'alerts');
+const alertMsg = a => ({ type: 'alert', id: a.id, title: a.title, text: a.text, minSeconds: a.minSeconds, by: a.by, at: a.createdAt,
+  image: a.image ? fs.readFileSync(path.join(ALERT_DIR, a.id + a.image)).toString('base64') : null });
+function pushAlerts(mid) { // on every agent login: what it still has to show (also covers machines that were offline)
+  for (const a of db.alerts || []) if (!a.canceled && a.targets.includes(mid) && !a.acks[mid]) send(agents.get(mid), alertMsg(a));
+}
+const alertSummary = ({ targets, acks, seen, ...a }) => ({ ...a, total: targets.length, acked: Object.keys(acks).length, seen: Object.keys(seen).length });
+app.get('/api/alerts', (req, res) => res.json((db.alerts || []).slice().reverse().map(alertSummary)));
+app.get('/api/alerts/:id', (req, res) => {
+  const a = find('alerts', req, res); if (!a) return;
+  const rows = a.targets.map(mid => {
+    const m = db.machines.find(x => x.id === mid);
+    return { machineId: mid, machine: m ? m.alias || m.info?.hostname || mid : '(removida)', ou: m?.ou || '', user: db.users.find(u => u.id === m?.userId)?.name || '',
+      online: agents.has(mid), seenAt: a.seen[mid] || null, ack: a.acks[mid] || null };
+  });
+  res.json({ ...alertSummary(a), rows, imageData: a.image ? `data:image/${a.image.slice(1)};base64,` + alertMsg(a).image : null });
+});
+app.post('/api/alerts', (req, res) => {
+  const { title = '', text = '', image, target = 'all' } = req.body;
+  if (!String(title).trim()) return res.status(400).json({ error: 'Informe o título' });
+  const img = image && /^data:image\/(jpeg|png);base64,(.+)$/.exec(image);
+  if (image && !img) return res.status(400).json({ error: 'Imagem deve ser JPG ou PNG' });
+  const targets = db.machines.filter(m => target === 'all' || (target.startsWith('ou:') && (m.ou || '') === target.slice(3)) || target === 'm:' + m.id).map(m => m.id);
+  if (!targets.length) return res.status(400).json({ error: 'Nenhum computador nesse destino' });
+  const a = { id: id(), title: String(title).trim().slice(0, 120), text: String(text).slice(0, 5000), image: img ? (img[1] === 'png' ? '.png' : '.jpg') : null,
+    minSeconds: Math.min(Math.max(parseInt(req.body.minSeconds) || 0, 0), 600), createdAt: now(), by: adminName(req.adminId),
+    targetLabel: target === 'all' ? 'Todos os computadores' : target.startsWith('ou:') ? `Unidade ${target.slice(3) || 'sem unidade'}` : db.machines.find(m => 'm:' + m.id === target)?.alias || db.machines.find(m => 'm:' + m.id === target)?.info?.hostname,
+    targets, acks: {}, seen: {} };
+  if (img) { fs.mkdirSync(ALERT_DIR, { recursive: true }); fs.writeFileSync(path.join(ALERT_DIR, a.id + a.image), Buffer.from(img[2], 'base64')); }
+  (db.alerts ||= []).push(a);
+  save();
+  targets.forEach(pushAlerts);
+  res.json(alertSummary(a));
+});
+app.delete('/api/alerts/:id', (req, res) => { // cancel: closes it where still open; the report so far is kept
+  const a = find('alerts', req, res); if (!a) return;
+  a.canceled = now();
+  save();
+  a.targets.forEach(mid => send(agents.get(mid), { type: 'alert_cancel', id: a.id }));
+  res.json({ ok: true });
+});
+function alertEvent(m, msg) {
+  const a = (db.alerts || []).find(x => x.id === msg.id);
+  if (!a || !a.targets.includes(m.id)) return;
+  a.seen[m.id] ||= now();
+  if (msg.type === 'alert_ack' && !a.acks[m.id]) a.acks[m.id] = { at: now(), winUser: String(msg.winUser || '').slice(0, 80), seconds: Number(msg.seconds) || 0 };
+  save();
+  notifyAdmins();
+}
 app.delete('/api/machines/:id', (req, res) => {
   db.machines = db.machines.filter(m => m.id !== req.params.id);
   agents.get(req.params.id)?.close();
@@ -466,6 +516,7 @@ function hello(ws, msg, ip) {
     send(ws, { type: 'welcome', machineId: m.id, token: m.token, chat: db.chats[m.id] || [] });
     if (updates.agent) send(ws, { type: 'update', sha256: updates.agent.sha256 });
     pushAgentState(m.id);
+    pushAlerts(m.id);
     notifyAdmins();
   }
 }
@@ -500,6 +551,10 @@ function fromAgent(ws, msg) {
       break;
     case 'winusers_result':
       winResult(m, msg);
+      break;
+    case 'alert_seen':
+    case 'alert_ack':
+      alertEvent(m, msg);
       break;
     case 'session_stop': // the user ended the remote access from the agent window
       send(remote.get(m.id), { type: 'session_end', machineId: m.id, reason: 'O usuário encerrou o acesso', final: true });

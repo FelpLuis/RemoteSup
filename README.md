@@ -112,6 +112,10 @@ Backup: copie `/opt/updown-suporte/chamados.db` (com o serviço parado, ou use `
 
 Aba **Diretório** do painel web: organize os computadores em unidades (setores) e gerencie as **contas locais do Windows** de cada um — criar, redefinir senha (com troca no próximo logon), ativar/desativar, desbloquear, dar/tirar administrador e excluir. "Aplicar na unidade" faz a mesma ação em todos os computadores online do setor. Toda alteração fica no histórico (quem, onde, quando; a senha nunca é gravada). O computador precisa estar online; a última conta administradora ativa não pode ser removida nem desativada. Não é um domínio: não há GPO nem login centralizado.
 
+## Alertas (comunicados com ciência)
+
+Aba **Alertas** do painel: título, mensagem e imagem opcional, para todos os computadores, uma unidade ou um computador. O alerta abre em tela cheia, sempre por cima, sem fechar no X nem no Alt+F4; o botão "Confirmar ciência" só libera depois do tempo mínimo de leitura e de marcar "Li e estou ciente". Computadores desligados recebem quando ligarem. O relatório mostra quem confirmou, quando, com qual conta do Windows e quanto tempo ficou na tela; exporta CSV. Cancelar um alerta tira ele das telas e mantém o relatório. As imagens ficam na pasta `alerts/` ao lado do data.json.
+
 ## Limitações conhecidas
 
 - Somente o monitor principal; ~8 fps em JPEG (bom em rede local, pesado em internet lenta).

@@ -6,3 +6,4 @@ server/tls/
 server/public/server.cer
 __pycache__/
 server/updates/
+alerts/
