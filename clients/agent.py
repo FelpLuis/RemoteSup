@@ -5,26 +5,31 @@ Windows: `UpDownSuporte.exe` installs/starts the service; the service runs `--se
 """
 import base64
 import ctypes
+import glob
+import hashlib
 import io
 import os
 import platform
 import queue
+import shutil
 import socket
 import sys
 import threading
 import zlib
 import time
 import tkinter as tk
+import urllib.request
 from tkinter import messagebox, ttk
 
 import mss
 import winusers
 import psutil
 import pyautogui
+from ffpyplayer.player import MediaPlayer
 from PIL import Image, ImageTk
 
 from common import (BAD, BG, asset, CARD, CYAN, FONT, LILAC, LINE, MUTED, SIDE, SOFT, TXT, ChatView, Link, Shell, StatusPill, app_dir,
-                    card, data_dir, entry_row, load_json, px, save_json, stripe, tile, update_exe, when, win11)
+                    card, data_dir, entry_row, load_json, px, save_json, ssl_context, stripe, tile, update_exe, when, win11)
 
 pyautogui.FAILSAFE = False  # admin's mouse in a corner must not abort input
 pyautogui.PAUSE = 0
@@ -178,6 +183,8 @@ def on_message(m):
             return threading.Thread(target=winusers_job, args=(m,), daemon=True).start()
         if t == "alert" and not m.get("review"):  # receipt right away, from the link thread: the report shows it as delivered
             link.send({"type": "alert_seen", "id": m.get("id"), "round": m.get("round")})
+        if t == "alert" and m.get("video"):  # shown once the video is here
+            return threading.Thread(target=video_job, args=(m,), daemon=True).start()
         if t == "frame_ack":
             return streamer.ack.set()
         if t == "session_start":
@@ -204,6 +211,48 @@ def on_message(m):
     ui.put(m)
 
 
+video_lock = threading.Lock()  # one download at a time; the server re-sends the alert on every reconnect
+
+
+def fetch_video(sha):
+    """Path of the alert's video, downloaded once and kept for repeated alerts."""
+    folder = os.path.join(STATE_DIR, "videos")
+    os.makedirs(folder, exist_ok=True)
+    for old in glob.glob(os.path.join(folder, "*")):
+        try:
+            if time.time() - os.path.getmtime(old) > 30 * 86400:
+                os.remove(old)
+        except OSError:  # playing right now
+            pass
+    path = os.path.join(folder, sha + ".mp4")
+    if not os.path.exists(path):
+        req = urllib.request.Request(f"{CFG['server'].rstrip('/')}/alert-video/{sha}", headers={"Authorization": "Bearer " + state["token"]})
+        with urllib.request.urlopen(req, context=ssl_context(), timeout=60) as r, open(path + ".part", "wb") as f:
+            shutil.copyfileobj(r, f, 1 << 20)
+        os.replace(path + ".part", path)
+    with open(path, "rb") as f:  # also when kept from before: this folder is not private to the agent
+        ok = hashlib.file_digest(f, "sha256").hexdigest() == sha
+    if not ok:
+        os.remove(path)
+        raise ValueError("o vídeo baixado não confere")
+    return path
+
+
+def video_job(m):
+    for wait in (5, 15, 30, 0):
+        try:
+            with video_lock:
+                m["videoFile"] = fetch_video(m["video"])
+            break
+        except Exception as e:
+            print("vídeo do alerta:", e)
+            err = str(e)
+            time.sleep(wait)
+    else:  # the notice still shows, with the text only
+        link.send({"type": "alert_error", "id": m["id"], "round": m.get("round"), "error": f"vídeo não baixou: {err}"})
+    ui.put(m)
+
+
 def win_user():
     return winservice.console_user() if WIN else os.environ.get("USER", "")
 
@@ -224,8 +273,13 @@ class AlertWin:
         w.protocol("WM_DELETE_WINDOW", self.close if self.review else lambda: None)  # forced: Alt+F4 does nothing
         if self.review:
             w.bind("<Escape>", lambda e: self.close())
-        self.photo = None
-        if m.get("image"):
+        self.photo = self.player = None
+        if m.get("videoFile"):
+            self.screen = tk.Label(w, bg="#05041a", bd=0)
+            self.screen.place(relx=.5, rely=.5, anchor="center")
+            self.player = MediaPlayer(m["videoFile"])
+            w.bind("<Destroy>", lambda e: e.widget is w and self.player.close_player())  # whoever closes it, the sound stops
+        elif m.get("image"):
             try:
                 im = Image.open(io.BytesIO(base64.b64decode(m["image"]))).convert("RGB")
                 k = min(sw / im.width, sh / im.height)  # whole image on screen; a 16:9 image fills a 16:9 screen edge to edge
@@ -233,7 +287,8 @@ class AlertWin:
                 tk.Label(w, image=self.photo, bg="#05041a", bd=0).place(relx=.5, rely=.5, anchor="center")
             except Exception as e:
                 print("imagem do alerta:", e)
-        if self.photo:  # compact panel in the corner so the image keeps the screen
+        media = self.photo or self.player
+        if media:  # compact panel in the corner so the image or video keeps the screen
             box = tk.Frame(w, bg=CARD, padx=px(20), pady=px(16), highlightthickness=1, highlightbackground=LILAC)
             box.place(relx=1, rely=1, x=-px(24), y=-px(24), anchor="se", width=min(px(420), sw - px(48)))
             wrap, tsize, body = px(380), 14, 10
@@ -247,7 +302,7 @@ class AlertWin:
         tk.Label(box, text=m["title"], bg=bg, fg=TXT, font=(FONT, tsize, "bold"), wraplength=wrap, justify="left").pack(anchor="w", pady=(4, 2))
         tk.Label(box, text=f"Enviado por {m.get('by', 'Suporte')} · {when(m.get('at'))}", bg=bg, fg=MUTED, font=(FONT, 9)).pack(anchor="w", pady=(0, 10))
         if m.get("text"):
-            lines = min(max(m["text"].count("\n") + len(m["text"]) * body // (wrap // 7 * 10) + 1, 1), 8 if self.photo else 14)
+            lines = min(max(m["text"].count("\n") + len(m["text"]) * body // (wrap // 7 * 10) + 1, 1), 8 if media else 14)
             t = tk.Text(box, height=lines, wrap="word", font=(FONT, body), bg=bg, fg=TXT, relief="flat", highlightthickness=0, cursor="arrow")
             t.insert("1.0", m["text"])
             t.config(state="disabled")
@@ -259,9 +314,44 @@ class AlertWin:
         self.btn = tk.Button(box, text="Fechar" if self.review else "", command=self.confirm, bg=LILAC, fg="white", disabledforeground="#e8e4ff",
                              activebackground=SIDE, activeforeground="white", relief="flat", font=(FONT, 11, "bold"), padx=px(18), pady=px(8), cursor="hand2")
         self.btn.pack(anchor="e", pady=(10, 0))
+        self.again = tk.Button(box, text="Ver de novo", command=self.replay, bg=bg, fg=TXT, activebackground=bg, activeforeground=TXT, relief="flat",
+                               font=(FONT, 10), cursor="hand2")  # appears when the video ends
+        if self.player:
+            self.tick()
         if not self.review:
             self.countdown()
             self.keep_on_top()
+
+    def tick(self):
+        if not self.win.winfo_exists():
+            return
+        frame, val = self.player.get_frame()  # val: seconds until the next frame, or "eof"
+        if frame:
+            im = frame[0]
+            w, h = im.get_size()
+            if not self.photo:  # whole video on screen, scaled by the player from the next frames on
+                k = min(self.win.winfo_screenwidth() / w, self.win.winfo_screenheight() / h)
+                self.size = max(1, int(w * k)), max(1, int(h * k))
+                self.player.set_size(*self.size)
+            pic = Image.frombuffer("RGB", (w, h), bytes(im.to_bytearray()[0]), "raw", "RGB", im.get_linesizes()[0], 1)
+            pic = pic if pic.size == self.size else pic.resize(self.size)
+            if self.photo:
+                self.photo.paste(pic)
+            else:
+                self.photo = ImageTk.PhotoImage(pic)
+                self.screen.config(image=self.photo)
+        elif not self.photo and (val == "eof" or time.time() - self.shown > 15):  # the text stays and can be confirmed
+            return link.send({"type": "alert_error", "id": self.m["id"], "round": self.m.get("round"), "error": "não foi possível reproduzir o vídeo"})
+        if val == "eof":
+            return self.again.pack(anchor="w", before=self.btn)
+        self.win.after(max(int(val * 1000), 1) if frame else 10, self.tick)
+
+    def replay(self):
+        self.again.pack_forget()
+        self.player.close_player()  # seeking back would still report "eof" for a moment
+        self.player = MediaPlayer(self.m["videoFile"])
+        self.player.set_size(*self.size)
+        self.tick()
 
     def countdown(self):
         self.refresh()
@@ -318,7 +408,7 @@ def auto_update():
 
 def hello():
     return {"type": "hello", "role": "agent", "token": state.get("token"), "enrollKey": CFG.get("enrollKey"), "info": machine_info(),
-            "features": ["winusers", "alerts"]}  # the server tells the panel which agents are too old for these
+            "features": ["winusers", "alerts", "videos"]}  # the server tells the panel which agents are too old for these
 
 
 # ---------------- UI ----------------
@@ -328,6 +418,7 @@ class App:
     def __init__(self, root):
         self.root, self.tickets, self.sel, self._last = root, [], None, []
         self.alert_q, self.alert_open, self.acked, self.alert_list = [], None, {}, []  # acked: (id, round) -> ack, resent if the server re-sends
+        self.canceled = set()  # canceled alerts whose video may still be downloading
         root.title("UpDown Suporte")
         root.geometry(f"{px(900)}x{px(620)}")
         root.minsize(px(520), px(480))
@@ -513,6 +604,7 @@ class App:
         elif t == "alert":
             self.show_alert(m)
         elif t == "alert_cancel":
+            self.canceled.add(m["id"])
             self.alert_q = [x for x in self.alert_q if x["id"] != m["id"]]
             if self.alert_open and self.alert_open.m["id"] == m["id"]:
                 self.alert_open.win.destroy()
@@ -521,6 +613,8 @@ class App:
             messagebox.showinfo("UpDown Suporte", f"{m.get('from')} enviou um arquivo para você:\n\n{m['path']}")
 
     def show_alert(self, m):
+        if m["id"] in self.canceled:
+            return
         if m.get("review"):  # reopened from the Alertas page; a forced alert keeps the screen
             if not (self.alert_open and self.alert_open.win.winfo_exists()):
                 m["ackedAt"] = next((a.get("ackedAt") for a in self.alert_list if a["id"] == m["id"]), None)

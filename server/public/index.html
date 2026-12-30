@@ -284,7 +284,7 @@ function modal({ title, text = '', fields = [], ok = 'Salvar', danger = false, w
         ? `<div class="chips" style="margin-top:6px">${f.options.map(([v, l]) => `<label class="chip" style="font-weight:500"><input type="checkbox" name="${f.name}" value="${esc(v)}" ${(f.value || []).includes(v) ? 'checked' : ''}>${esc(l)}</label>`).join('')}</div>`
         : f.options
         ? `<select name="${f.name}">${f.options.map(([v, l]) => `<option value="${esc(v)}" ${v === f.value ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`
-        : f.type === 'file' ? `<input name="${f.name}" type="file" accept="image/png,image/jpeg">`
+        : f.type === 'file' ? `<input name="${f.name}" type="file" accept="image/png,image/jpeg,video/mp4">`
         : f.type === 'textarea' ? `<textarea name="${f.name}" rows="4" ${f.required ? 'required' : ''}>${esc(f.value)}</textarea>`
         : `<input name="${f.name}" type="${f.type || 'text'}" value="${esc(f.value)}" ${f.required ? 'required' : ''} autocomplete="off">`}</label>`).join('')}
       <div class="ft"><button type="button" class="btn" data-x>Cancelar</button><button class="btn ${danger ? 'd' : 'p'}">${esc(ok)}</button></div></form></div>
@@ -580,12 +580,12 @@ const views = {
     return `<div class="stack"><div class="card"><div class="hd"><div style="flex:1;min-width:0"><h3>${esc(a.title)}</h3><div class="mut">${esc(a.targetLabel || '')} · criado ${fmt(a.createdAt)} por ${esc(a.by)}${a.minSeconds ? ` · leitura mínima ${a.minSeconds}s` : ''}${a.canceled ? ' · <b>cancelado</b>' : ''}</div>
         ${a.schedule ? `<div class="mut">${I('bell', 'i" style="width:13px;height:13px;vertical-align:-2px')} ${esc(schedText(a.schedule))}${a.canceled ? '' : a.next ? ` · próximo disparo ${nextText(a.next)}` : ' · recorrência encerrada'}</div>` : ''}</div></div>
       <div class="bd">${rounds}${a.roundList.length > 1 ? `<div class="mut" style="margin:-6px 0 12px">Relatório do disparo de ${fmt(a.lastAt && a.roundList[a.round]?.at)}</div>` : ''}
-        ${a.imageData ? `<img src="${a.imageData}" style="width:100%;max-width:520px;aspect-ratio:16/9;object-fit:contain;background:#05041a;border-radius:10px;display:block;margin-bottom:12px">` : ''}<div style="white-space:pre-wrap">${esc(a.text)}</div>
+        ${a.imageData ? `<img src="${a.imageData}" style="width:100%;max-width:520px;aspect-ratio:16/9;object-fit:contain;background:#05041a;border-radius:10px;display:block;margin-bottom:12px">` : ''}${a.video ? `<button class="btn" style="margin-bottom:12px" onclick="watchVideo('${a.video}')">Assistir ao vídeo</button>` : ''}<div style="white-space:pre-wrap">${esc(a.text)}</div>
         <div class="kpis" style="grid-template-columns:repeat(3,1fr);margin:16px 0 0">
           <div><div style="font-size:24px;font-weight:800;color:var(--ok)">${a.acked}<span class="mut" style="font-size:14px"> / ${a.total}</span></div><div class="mut">confirmaram ciência</div></div>
           <div><div style="font-size:24px;font-weight:800">${waiting}</div><div class="mut">recebido, aguardando ciência</div></div>
           <div><div style="font-size:24px;font-weight:800">${notYet}</div><div class="mut">ainda não entregue</div></div></div>
-        ${outdated ? `<div class="pill bad" style="margin-top:14px;white-space:normal;padding:8px 12px">${outdated} computador(es) com o agente antigo, que não sabe exibir alertas. Publique o agente novo em Implantação: eles se atualizam sozinhos e recebem este alerta na hora.</div>` : ''}</div></div>
+        ${outdated ? `<div class="pill bad" style="margin-top:14px;white-space:normal;padding:8px 12px">${outdated} computador(es) com o agente antigo, que não sabe exibir ${a.video ? 'vídeos' : 'alertas'}. Publique o agente novo em Implantação: eles se atualizam sozinhos e recebem este alerta na hora.</div>` : ''}</div></div>
       <div class="card" style="overflow:auto"><table><thead><tr><th>Computador</th><th class="hide-sm">Usuário vinculado</th><th>Situação</th></tr></thead><tbody>
         ${rows.length ? '' : `<tr><td colspan="3"><div class="empty">Ainda não disparou${a.next ? ` — primeiro disparo ${nextText(a.next)}` : ''}</div></td></tr>`}
         ${rows.map(r => `<tr><td><b>${esc(r.machine)}</b><div class="mut">${esc(r.ou || 'Sem unidade')}</div></td><td class="hide-sm">${esc(r.user || '—')}</td><td>${st(r)}</td></tr>`).join('')}</tbody></table></div></div>`;
@@ -739,11 +739,27 @@ const shrinkImage = file => new Promise((ok, bad) => { // 1920x1080 JPEG: fills 
   };
   img.onerror = () => bad(new Error('Imagem inválida')); img.src = url;
 });
+async function sendVideo(file) { // -> id of the stored video
+  if (file.size > 200 * 1024 * 1024) throw new Error('O vídeo passa de 200 MB');
+  toast('Enviando o vídeo… não feche esta página');
+  const r = await fetch('/api/alert-videos', { method: 'PUT', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/octet-stream' }, body: file });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `Erro ${r.status} ao enviar o vídeo`);
+  return j.video;
+}
+async function watchVideo(sha) { // in the dialog, because the page behind re-renders on every refresh
+  const r = await fetch('/alert-video/' + sha, { headers: { Authorization: 'Bearer ' + token } }).catch(() => null);
+  if (!r?.ok) return toast('Não foi possível carregar o vídeo', 'bad');
+  const url = URL.createObjectURL(await r.blob());
+  const closed = modal({ title: 'Vídeo do alerta', wide: true, ok: 'Fechar', text: `<video src="${url}" controls autoplay style="width:100%;max-height:60vh;background:#05041a;border-radius:10px"></video>` });
+  $('#dlg [data-x]').remove();
+  await closed; URL.revokeObjectURL(url);
+}
 async function newAlert() {
   const ous = [...new Set(data.machines.map(m => m.ou || ''))].sort();
   const tIn = t => `<input type="time" name="times" value="${t}" required>`;
   const pv = modal({ title: 'Novo alerta', wide: true, text: 'Aparece em tela cheia nos computadores e só fecha quando o usuário confirmar que está ciente. Computadores desligados recebem quando ligarem.', ok: 'Enviar alerta', fields: [
-    { name: 'title', label: 'Título', required: true }, { name: 'text', label: 'Mensagem', type: 'textarea' }, { name: 'image', label: 'Imagem (opcional, JPG ou PNG)', type: 'file' },
+    { name: 'title', label: 'Título', required: true }, { name: 'text', label: 'Mensagem', type: 'textarea' }, { name: 'image', label: 'Imagem ou vídeo (opcional, JPG, PNG ou MP4 até 200 MB)', type: 'file' },
     { name: 'target', label: 'Enviar para', cls: 'half', value: 'all', options: [['all', `Todos os computadores (${data.machines.length})`], ...ous.map(o => ['ou:' + o, `Unidade: ${o || 'Sem unidade'}`]),
       ...data.machines.slice().sort((a, b) => mName(a).localeCompare(mName(b))).map(m => ['m:' + m.id, `Computador: ${mName(m)}`])] },
     { name: 'minSeconds', label: 'Tempo mínimo de leitura', cls: 'half', value: '10', options: [['0', 'Sem mínimo'], ['10', '10 segundos'], ['30', '30 segundos'], ['60', '1 minuto'], ['120', '2 minutos']] },
@@ -770,9 +786,12 @@ async function newAlert() {
     v.times = []; for (let x = from; x <= to; x += step) v.times.push(`${String(x / 60 | 0).padStart(2, '0')}:${String(x % 60).padStart(2, '0')}`);
   }
   v.times = [].concat(v.times || []).join(',');
-  let image = null;
-  try { if (v.image?.size) image = await shrinkImage(v.image); } catch (e) { return toast(e.message, 'bad'); }
-  const a = await api('/alerts', 'POST', { ...v, image });
+  let image = null, video = null;
+  try {
+    if (v.image?.type === 'video/mp4') video = await sendVideo(v.image);
+    else if (v.image?.size) image = await shrinkImage(v.image);
+  } catch (e) { return toast(e.message, 'bad'); }
+  const a = await api('/alerts', 'POST', { ...v, image, video });
   toast(a.rounds ? `Alerta enviado para ${a.total} computador${a.total > 1 ? 'es' : ''}` : `Alerta agendado: ${nextText(a.next)}`);
   await load(); openAlert(a.id);
 }
