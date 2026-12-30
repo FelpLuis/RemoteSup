@@ -284,7 +284,7 @@ function modal({ title, text = '', fields = [], ok = 'Salvar', danger = false, w
         ? `<div class="chips" style="margin-top:6px">${f.options.map(([v, l]) => `<label class="chip" style="font-weight:500"><input type="checkbox" name="${f.name}" value="${esc(v)}" ${(f.value || []).includes(v) ? 'checked' : ''}>${esc(l)}</label>`).join('')}</div>`
         : f.options
         ? `<select name="${f.name}">${f.options.map(([v, l]) => `<option value="${esc(v)}" ${v === f.value ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`
-        : f.type === 'file' ? `<input name="${f.name}" type="file" accept="image/png,image/jpeg,video/mp4">`
+        : f.type === 'file' ? `<input name="${f.name}" type="file" accept="image/png,image/jpeg,video/mp4,video/quicktime,.mp4,.mov">`
         : f.type === 'textarea' ? `<textarea name="${f.name}" rows="4" ${f.required ? 'required' : ''}>${esc(f.value)}</textarea>`
         : `<input name="${f.name}" type="${f.type || 'text'}" value="${esc(f.value)}" ${f.required ? 'required' : ''} autocomplete="off">`}</label>`).join('')}
       <div class="ft"><button type="button" class="btn" data-x>Cancelar</button><button class="btn ${danger ? 'd' : 'p'}">${esc(ok)}</button></div></form></div>
@@ -759,7 +759,7 @@ async function newAlert() {
   const ous = [...new Set(data.machines.map(m => m.ou || ''))].sort();
   const tIn = t => `<input type="time" name="times" value="${t}" required>`;
   const pv = modal({ title: 'Novo alerta', wide: true, text: 'Aparece em tela cheia nos computadores e só fecha quando o usuário confirmar que está ciente. Computadores desligados recebem quando ligarem.', ok: 'Enviar alerta', fields: [
-    { name: 'title', label: 'Título', required: true }, { name: 'text', label: 'Mensagem', type: 'textarea' }, { name: 'image', label: 'Imagem ou vídeo (opcional, JPG, PNG ou MP4 até 200 MB)', type: 'file' },
+    { name: 'title', label: 'Título', required: true }, { name: 'text', label: 'Mensagem', type: 'textarea' }, { name: 'image', label: 'Imagem ou vídeo (opcional, JPG, PNG, MP4 ou MOV até 200 MB)', type: 'file' },
     { name: 'target', label: 'Enviar para', cls: 'half', value: 'all', options: [['all', `Todos os computadores (${data.machines.length})`], ...ous.map(o => ['ou:' + o, `Unidade: ${o || 'Sem unidade'}`]),
       ...data.machines.slice().sort((a, b) => mName(a).localeCompare(mName(b))).map(m => ['m:' + m.id, `Computador: ${mName(m)}`])] },
     { name: 'minSeconds', label: 'Tempo mínimo de leitura', cls: 'half', value: '10', options: [['0', 'Sem mínimo'], ['10', '10 segundos'], ['30', '30 segundos'], ['60', '1 minuto'], ['120', '2 minutos']] },
@@ -788,7 +788,7 @@ async function newAlert() {
   v.times = [].concat(v.times || []).join(',');
   let image = null, video = null;
   try {
-    if (v.image?.type === 'video/mp4') video = await sendVideo(v.image);
+    if (v.image?.size && (v.image.type.startsWith('video/') || /\.(mp4|mov|mkv|avi|webm)$/i.test(v.image.name))) video = await sendVideo(v.image);
     else if (v.image?.size) image = await shrinkImage(v.image);
   } catch (e) { return toast(e.message, 'bad'); }
   const a = await api('/alerts', 'POST', { ...v, image, video });
