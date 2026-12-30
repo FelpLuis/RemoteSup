@@ -638,7 +638,8 @@ class App:
             threading.Thread(target=self.auto_update, args=(m["sha256"],), daemon=True).start()
         elif t == "_updated":
             if messagebox.askyesno("Atualização", "Nova versão do app instalada.\n\nReiniciar agora? (acessos remotos abertos serão fechados)"):
-                subprocess.Popen([sys.executable])
+                # without the reset, PyInstaller makes the new app share this one's temp folder, deleted when we exit
+                subprocess.Popen([sys.executable], env={**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"})
                 self.root.destroy()
         elif t == "_update_failed":
             self.status.config(text="Falha ao atualizar o app: " + m["error"])
