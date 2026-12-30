@@ -49,7 +49,7 @@ test('fluxo completo', async () => {
   const bad = client({ type: 'hello', role: 'agent', enrollKey: 'errada' });
   assert.match((await bad.next(m => m.type === 'error')).error, /inválida/);
 
-  const agent = client({ type: 'hello', role: 'agent', enrollKey: 'k', info: { hostname: 'PC-01' } });
+  let agent = client({ type: 'hello', role: 'agent', enrollKey: 'k', info: { hostname: 'PC-01' } });
   const welcome = await agent.next(m => m.type === 'welcome');
 
   // publishing a build from the panel reaches connected agents at once and is served for download
@@ -71,6 +71,27 @@ test('fluxo completo', async () => {
   const machines = await api('/machines');
   assert.strictEqual(machines[0].online, true);
   assert.strictEqual(machines[0].token, undefined, 'token do agente não pode vazar');
+
+  // video alert: upload, delivery only to agents that can play it, download only for who received it
+  const auth = t => ({ headers: { Authorization: 'Bearer ' + t } });
+  const putVideo = (body, t = login.token) => fetch(base + '/api/alert-videos', { method: 'PUT', ...auth(t), body });
+  assert.strictEqual((await putVideo('not a video')).status, 400);
+  assert.strictEqual((await putVideo('0000ftypisom', 'x')).status, 401);
+  const { video } = await (await putVideo('0000ftypisom')).json();
+  assert.match((await api('/alerts', 'POST', { title: 'v', video: '../../data' })).error, /não encontrado/);
+  const { id: aid } = await api('/alerts', 'POST', { title: 'Vídeo', video, target: 'm:' + mid });
+  assert.strictEqual((await api('/alerts/' + aid)).rows[0].outdated, true); // this agent did not announce "videos"
+  const agent2 = client({ type: 'hello', role: 'agent', token: welcome.token, info: { hostname: 'PC-01' }, features: ['alerts', 'videos'] });
+  assert.strictEqual((await agent2.next(m => m.type === 'alert')).video, video); // updated: receives it at login
+  const other = client({ type: 'hello', role: 'agent', enrollKey: 'k', info: { hostname: 'PC-02' } });
+  const otherToken = (await other.next(m => m.type === 'welcome')).token;
+  const getVideo = t => fetch(base + '/alert-video/' + video, auth(t));
+  assert.strictEqual(await (await getVideo(welcome.token)).text(), '0000ftypisom');
+  assert.strictEqual((await getVideo(login.token)).status, 200);
+  assert.strictEqual((await getVideo(otherToken)).status, 404);
+  assert.strictEqual((await getVideo('')).status, 404);
+  other.close();
+  agent = agent2;
 
   const admin = client({ type: 'hello', role: 'admin', token: login.token });
   await admin.next(m => m.type === 'welcome');
@@ -130,12 +151,12 @@ test('fluxo completo', async () => {
 
   // "manter conectado" token outlives a normal one; logout revokes it
   const kept = await (await fetch(base + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'admin', password: 'admin', remember: true }) })).json();
-  const auth = t => ({ headers: { Authorization: 'Bearer ' + t } });
+  const bearer = t => ({ headers: { Authorization: 'Bearer ' + t } });
   const db = JSON.parse(fs.readFileSync(process.env.DATA_FILE, 'utf8'));
   assert.ok(db.sessions[kept.token].exp - db.sessions[login.token].exp > 20 * 864e5);
-  assert.strictEqual((await (await fetch(base + '/api/me', auth(kept.token))).json()).username, 'admin');
-  await fetch(base + '/api/logout', { method: 'POST', ...auth(kept.token) });
-  assert.strictEqual((await fetch(base + '/api/me', auth(kept.token))).status, 401);
+  assert.strictEqual((await (await fetch(base + '/api/me', bearer(kept.token))).json()).username, 'admin');
+  await fetch(base + '/api/logout', { method: 'POST', ...bearer(kept.token) });
+  assert.strictEqual((await fetch(base + '/api/me', bearer(kept.token))).status, 401);
 
   [bad, again, admin].forEach(w => w.close());
   server.close();

@@ -282,18 +282,24 @@ for (const a of db.alerts) if (!a.rounds) { // alerts made before rounds existed
   a.rounds = [{ at: a.createdAt, acks: a.acks || {}, seen: a.seen || {}, errors: a.errors || {} }];
   delete a.acks; delete a.seen; delete a.errors;
 }
+// videos are stored by content (alerts/<sha256>.mp4) and downloaded by the agents over HTTP: too big for the WebSocket
+const videoFile = sha => path.join(ALERT_DIR, sha + '.mp4');
+if (fs.existsSync(ALERT_DIR)) for (const f of fs.readdirSync(ALERT_DIR)) // uploads whose alert was never created
+  if (/^[0-9a-f]{64}\.mp4$/.test(f) && !db.alerts.some(a => a.video + '.mp4' === f)) fs.unlinkSync(path.join(ALERT_DIR, f));
 const lastRound = a => a.rounds[a.rounds.length - 1];
 const alertMsg = (a, review) => ({ type: 'alert', id: a.id, round: a.rounds.length - 1, title: a.title, text: a.text, minSeconds: a.minSeconds, by: a.by,
-  at: lastRound(a)?.at || a.createdAt, review: !!review, image: a.image ? fs.readFileSync(path.join(ALERT_DIR, a.id + a.image)).toString('base64') : null });
+  at: lastRound(a)?.at || a.createdAt, review: !!review, video: a.video || null, image: a.image ? fs.readFileSync(path.join(ALERT_DIR, a.id + a.image)).toString('base64') : null });
+// agents too old for videos are skipped: they get the alert at the login that follows their update
+const canShow = (mid, a) => !a.video || !!db.machines.find(m => m.id === mid)?.features?.includes('videos');
 function pushAlerts(mid) { // on every agent login: what it still has to show (also covers machines that were offline)
-  for (const a of db.alerts) if (!a.canceled && a.rounds.length && a.targets.includes(mid) && !lastRound(a).acks[mid]) send(agents.get(mid), alertMsg(a));
+  for (const a of db.alerts) if (!a.canceled && a.rounds.length && a.targets.includes(mid) && !lastRound(a).acks[mid] && canShow(mid, a)) send(agents.get(mid), alertMsg(a));
 }
 const agentAlerts = mid => db.alerts.filter(a => !a.canceled && a.rounds.length && a.targets.includes(mid)).slice(-100).reverse()
   .map(a => ({ id: a.id, title: a.title, by: a.by, at: lastRound(a).at, ackedAt: lastRound(a).acks[mid]?.at || null }));
 function fireAlert(a) {
   a.rounds.push({ at: now(), acks: {}, seen: {}, errors: {} });
   save();
-  a.targets.forEach(mid => { send(agents.get(mid), alertMsg(a)); pushAgentState(mid); });
+  a.targets.forEach(mid => { if (canShow(mid, a)) send(agents.get(mid), alertMsg(a)); pushAgentState(mid); });
   notifyAdmins();
 }
 function localNow() {
@@ -319,10 +325,10 @@ setInterval(() => { // minute check; a minute the server was down is skipped, no
     const s = a.schedule;
     if (s && !a.canceled && !(s.until && n.date > s.until) && s.days.includes(n.dow) && s.times.includes(n.time) && a.lastFire !== key) { a.lastFire = key; fireAlert(a); }
   }
-}, 15000);
+}, 15000).unref();
 const alertSummary = a => {
   const r = lastRound(a);
-  return { id: a.id, title: a.title, text: a.text, image: a.image, minSeconds: a.minSeconds, createdAt: a.createdAt, by: a.by, targetLabel: a.targetLabel,
+  return { id: a.id, title: a.title, text: a.text, image: a.image, video: a.video || null, minSeconds: a.minSeconds, createdAt: a.createdAt, by: a.by, targetLabel: a.targetLabel,
     canceled: a.canceled || null, schedule: a.schedule || null, next: nextFire(a), total: a.targets.length, rounds: a.rounds.length,
     lastAt: r?.at || null, acked: r ? Object.keys(r.acks).length : 0, seen: r ? Object.keys(r.seen).length : 0 };
 };
@@ -333,16 +339,32 @@ app.get('/api/alerts/:id', (req, res) => {
   const rows = !r ? [] : a.targets.map(mid => {
     const m = db.machines.find(x => x.id === mid);
     return { machineId: mid, machine: m ? m.alias || m.info?.hostname || mid : '(removida)', ou: m?.ou || '', user: db.users.find(u => u.id === m?.userId)?.name || '',
-      online: agents.has(mid), outdated: !!m && !m.features?.includes('alerts'), error: r.errors[mid] || null, seenAt: r.seen[mid] || null, ack: r.acks[mid] || null };
+      online: agents.has(mid), outdated: !!m && !(m.features?.includes('alerts') && canShow(mid, a)), error: r.errors[mid] || null, seenAt: r.seen[mid] || null, ack: r.acks[mid] || null };
   });
   res.json({ ...alertSummary(a), round: ri, roundList: a.rounds.map((x, i) => ({ i, at: x.at, acked: Object.keys(x.acks).length })), rows,
     imageData: a.image ? `data:image/${a.image.slice(1)};base64,` + alertMsg(a).image : null });
 });
+app.put('/api/alert-videos', express.raw({ type: '*/*', limit: '200mb' }), (req, res) => { // the panel uploads first, then creates the alert with this id
+  const buf = req.body;
+  if (!Buffer.isBuffer(buf) || buf.subarray(4, 8).toString() !== 'ftyp') return res.status(400).json({ error: 'O vídeo deve ser MP4' });
+  const video = sha256(buf);
+  fs.mkdirSync(ALERT_DIR, { recursive: true });
+  fs.writeFileSync(videoFile(video) + '.tmp', buf);
+  fs.renameSync(videoFile(video) + '.tmp', videoFile(video));
+  res.json({ video });
+});
+app.get('/alert-video/:sha', (req, res) => { // outside /api: also for the computers that received the alert, with their own token
+  const token = (req.headers.authorization || '').replace('Bearer ', ''), m = token && db.machines.find(x => x.token === token);
+  const a = db.alerts.find(x => x.video === req.params.sha && (sessionAdmin(token) || (m && x.targets.includes(m.id))));
+  if (!a) return res.status(404).end();
+  res.sendFile(videoFile(a.video));
+});
 app.post('/api/alerts', (req, res) => {
-  const { title = '', text = '', image, target = 'all', recur = 'none' } = req.body;
+  const { title = '', text = '', image, video = null, target = 'all', recur = 'none' } = req.body;
   if (!String(title).trim()) return res.status(400).json({ error: 'Informe o título' });
   const img = image && /^data:image\/(jpeg|png);base64,(.+)$/.exec(image);
   if (image && !img) return res.status(400).json({ error: 'Imagem deve ser JPG ou PNG' });
+  if (video && !(/^[0-9a-f]{64}$/.test(video) && fs.existsSync(videoFile(video)))) return res.status(400).json({ error: 'Vídeo não encontrado, envie de novo' });
   const targets = db.machines.filter(m => target === 'all' || (target.startsWith('ou:') && (m.ou || '') === target.slice(3)) || target === 'm:' + m.id).map(m => m.id);
   if (!targets.length) return res.status(400).json({ error: 'Nenhum computador nesse destino' });
   let schedule = null;
@@ -355,7 +377,7 @@ app.post('/api/alerts', (req, res) => {
     const until = /^\d{4}-\d{2}-\d{2}$/.test(req.body.until || '') ? req.body.until : null;
     schedule = { days: [...new Set(days)].sort(), times: [...new Set(times)].sort(), until };
   }
-  const a = { id: id(), title: String(title).trim().slice(0, 120), text: String(text).slice(0, 5000), image: img ? (img[1] === 'png' ? '.png' : '.jpg') : null,
+  const a = { id: id(), title: String(title).trim().slice(0, 120), text: String(text).slice(0, 5000), image: img ? (img[1] === 'png' ? '.png' : '.jpg') : null, video,
     minSeconds: Math.min(Math.max(parseInt(req.body.minSeconds) || 0, 0), 600), createdAt: now(), by: adminName(req.adminId),
     targetLabel: target === 'all' ? 'Todos os computadores' : target.startsWith('ou:') ? `Unidade ${target.slice(3) || 'sem unidade'}` : db.machines.find(m => 'm:' + m.id === target)?.alias || db.machines.find(m => 'm:' + m.id === target)?.info?.hostname,
     targets, schedule, rounds: [] };
@@ -511,6 +533,7 @@ app.use((err, req, res, next) => {
 const server = TLS
   ? https.createServer({ cert: fs.readFileSync(TLS_CERT), key: fs.readFileSync(TLS_KEY) }, app)
   : http.createServer(app);
+server.requestTimeout = 30 * 60e3; // node's 5 min default would cut a big video sent over a slow link
 const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 60 * 1024 * 1024 });
 
 // keepalive: routers/port redirects drop idle TCP; also detects dead peers in ~60s
