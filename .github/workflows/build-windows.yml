@@ -19,13 +19,15 @@ jobs:
       - run: pip install -r clients/requirements.txt pyinstaller
       - name: Agent (runs elevated)
         run: pyinstaller --onefile --noconsole --uac-admin --hidden-import win32timezone --icon clients/assets/icon.ico --add-data "clients/assets;assets" --name UpDownSuporte clients/agent.py
-      - name: The built agent starts (video libraries included)
-        shell: pwsh
-        run: |
-          $p = Start-Process dist\UpDownSuporte.exe --whoami -PassThru -Wait
-          if ($p.ExitCode -ne 77) { throw "exit code $($p.ExitCode)" }
       - name: Admin
         run: pyinstaller --onefile --noconsole --icon clients/assets/icon.ico --add-data "clients/assets;assets" --name UpDownSuporteAdmin clients/admin.py
+      - name: The built apps start (every library included)
+        shell: pwsh
+        run: |
+          foreach ($t in @(@("UpDownSuporte", 77), @("UpDownSuporteAdmin", 78))) {
+            $p = Start-Process "dist\$($t[0]).exe" --whoami -PassThru -Wait
+            if ($p.ExitCode -ne $t[1]) { throw "$($t[0]): exit code $($p.ExitCode)" }
+          }
       - run: copy clients\config.example.json dist\config.json
       - uses: actions/upload-artifact@v4
         with:
