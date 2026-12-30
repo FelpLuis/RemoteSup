@@ -15,7 +15,7 @@ Troque `105` pelo ID do container:
 
 ```bash
 apt-get install -y git
-git clone -b claude/exciting-keller-uhkkxb https://github.com/FelpLuis/RemoteSup.git /root/updown-suporte
+git clone https://github.com/FelpLuis/RemoteSup.git /root/updown-suporte
 # repositório privado: https://SEU_TOKEN@github.com/FelpLuis/RemoteSup.git
 /root/updown-suporte/server/install.sh 105
 ```

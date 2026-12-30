@@ -346,7 +346,7 @@ app.get('/api/alerts/:id', (req, res) => {
 });
 app.put('/api/alert-videos', express.raw({ type: '*/*', limit: '200mb' }), (req, res) => { // the panel uploads first, then creates the alert with this id
   const buf = req.body;
-  if (!Buffer.isBuffer(buf) || buf.subarray(4, 8).toString() !== 'ftyp') return res.status(400).json({ error: 'O vídeo deve ser MP4' });
+  if (!Buffer.isBuffer(buf) || buf.subarray(4, 8).toString() !== 'ftyp') return res.status(400).json({ error: 'Formato de vídeo não aceito: converta para MP4' });
   const video = sha256(buf);
   fs.mkdirSync(ALERT_DIR, { recursive: true });
   fs.writeFileSync(videoFile(video) + '.tmp', buf);
